@@ -1578,6 +1578,7 @@ fn serve_locked(
     }
     let (server, selected) = bind(port)?;
     let runtime = Runtime::new(format!("http://127.0.0.1:{selected}"));
+    runtime.start_availability()?;
     let _ = stop.runtime.set(runtime.clone());
     if stop.signalled.load(Ordering::SeqCst) {
         runtime.stopping.store(true, Ordering::SeqCst);
@@ -1654,7 +1655,8 @@ fn start_handover() -> Result<String> {
 /// cannot start, this interpreter keeps running and says why, once.
 fn handover_tick(app: &App, start: impl FnOnce() -> Result<String>) {
     let restart = &app.restart;
-    if !restart.handover.load(Ordering::SeqCst)
+    if !app.runtime.available()
+        || !restart.handover.load(Ordering::SeqCst)
         || restart.handed.load(Ordering::SeqCst)
         || !restart.requested.load(Ordering::SeqCst)
     {
@@ -2504,6 +2506,9 @@ fn restore_next(
     now: DateTime<Utc>,
     attempt: impl FnOnce(&App, &Connection) -> Result<Restored>,
 ) -> bool {
+    if !app.runtime.available() {
+        return false;
+    }
     let Some(id) = app.registry.lock().recover().due_restore(now) else {
         return false;
     };
@@ -2512,7 +2517,7 @@ fn restore_next(
         return false;
     }
     let _guard = app.mutation.lock().recover();
-    if app.runtime.stopping.load(Ordering::SeqCst) {
+    if app.runtime.stopping.load(Ordering::SeqCst) || !app.runtime.available() {
         return false;
     }
     // A connect or disconnect may have settled it while this waited for `mutation`, which
@@ -2665,12 +2670,15 @@ fn reassert_next(
     now: DateTime<Utc>,
     register: impl FnOnce(&Connected) -> Result<()>,
 ) -> bool {
+    if !app.runtime.available() {
+        return false;
+    }
     let Some(id) = app.registry.lock().recover().due_ting(now) else {
         return false;
     };
     let lock = ting_lock(app, &id);
     let _held = lock.lock().recover();
-    if app.runtime.stopping.load(Ordering::SeqCst) {
+    if app.runtime.stopping.load(Ordering::SeqCst) || !app.runtime.available() {
         return false;
     }
     let now = now.max(Utc::now());
@@ -3053,6 +3061,9 @@ fn restart_tick(
     resolve: impl FnOnce() -> Result<PathBuf>,
     check: impl FnOnce(&Path) -> Result<()>,
 ) {
+    if !app.runtime.available() {
+        return;
+    }
     let requested = app.restart.requested.load(Ordering::SeqCst);
     if !requested && app.restart.check.lock().recover().retry_at.is_none() {
         return;

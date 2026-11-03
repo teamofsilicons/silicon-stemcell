@@ -182,6 +182,8 @@ pub struct Runtime {
     callers: RwLock<HashMap<String, Caller>>,
     pub url: String,
     pub stopping: AtomicBool,
+    available: AtomicBool,
+    recovery_message: Mutex<&'static str>,
     dispatch_gate: RwLock<()>,
     activities: AtomicUsize,
 }
@@ -419,6 +421,9 @@ pub struct Worker {
     stopped: AtomicBool,
     /// Stopped because it sat idle, not because the session ended: a send resumes it.
     retired: AtomicBool,
+    paused: AtomicBool,
+    availability_busy: AtomicBool,
+    listener_epoch: AtomicUsize,
 }
 
 impl Connected {
@@ -499,9 +504,128 @@ impl Runtime {
             callers: RwLock::new(HashMap::new()),
             url,
             stopping: AtomicBool::new(false),
+            available: AtomicBool::new(true),
+            recovery_message: Mutex::new(""),
             dispatch_gate: RwLock::new(()),
             activities: AtomicUsize::new(0),
         })
+    }
+
+    pub(crate) fn available(&self) -> bool {
+        self.available.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn start_availability(self: &Arc<Self>) -> Result<()> {
+        let mut monitor = crate::availability::Monitor::new()?;
+        self.available.store(false, Ordering::SeqCst);
+        let weak = Arc::downgrade(self);
+        thread::Builder::new()
+            .name("internet and wake".into())
+            .spawn(move || loop {
+                let Some(runtime) = weak.upgrade() else { break };
+                if runtime.stopping.load(Ordering::SeqCst) {
+                    break;
+                }
+                match monitor.poll() {
+                    Ok(Some(change)) => runtime.availability_changed(change),
+                    Ok(None) => {}
+                    Err(error) => {
+                        crate::stderr_line(&format!("internet and wake monitor: {error}"))
+                    }
+                }
+                runtime.sync_availability();
+                drop(runtime);
+                thread::sleep(Duration::from_secs(1));
+            })
+            .context("starting the internet and wake monitor")?;
+        Ok(())
+    }
+
+    fn availability_changed(&self, change: crate::availability::Change) {
+        let message = match (change.internet, change.system) {
+            (true, true) => "internet is back now, continue\nsystem is awake now, continue",
+            (true, false) => "internet is back now, continue",
+            (false, true) => "system is awake now, continue",
+            (false, false) => "",
+        };
+        if !change.paused {
+            *self.recovery_message.lock().recover() = message;
+        }
+        self.available.store(!change.paused, Ordering::SeqCst);
+        crate::stderr_line(if change.paused {
+            match (change.internet, change.system) {
+                (true, true) => "internet unavailable after system wake; pausing until both are stable for 15 seconds",
+                (true, false) => "internet unavailable; pausing until it is stable for 15 seconds",
+                (false, true) => "system woke; pausing for 15 seconds and checking internet stability",
+                (false, false) => "checking internet stability for 15 seconds before starting work",
+            }
+        } else if message.is_empty() {
+            "internet stable for 15 seconds; work enabled"
+        } else {
+            message
+        });
+    }
+
+    fn sync_availability(self: &Arc<Self>) {
+        let workers: Vec<_> = self
+            .silicons
+            .read()
+            .recover()
+            .values()
+            .flat_map(|connected| {
+                connected
+                    .workers
+                    .lock()
+                    .recover()
+                    .values()
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for worker in workers {
+            if worker.stopped.load(Ordering::SeqCst)
+                || self.available() != worker.paused.load(Ordering::SeqCst)
+                || worker.availability_busy.swap(true, Ordering::SeqCst)
+            {
+                continue;
+            }
+            let running = worker.clone();
+            if let Err(error) = thread::Builder::new()
+                .name(format!("availability {}", worker.session_id))
+                .spawn(move || {
+                    let result = catch_unwind(AssertUnwindSafe(|| running.sync_availability()))
+                        .unwrap_or_else(|panic| {
+                            Err(anyhow!(
+                                "availability handling panicked: {}",
+                                failure::panic_message(&*panic)
+                            ))
+                        });
+                    if let Some(connected) = running.connected.upgrade() {
+                        let key = format!("availability {}", running.session_id);
+                        match result {
+                            Ok(()) => connected.recovered(&key),
+                            Err(error) => {
+                                connected.report(&key, "runtime", &failure::report(&error))
+                            }
+                        }
+                    }
+                    running.availability_busy.store(false, Ordering::SeqCst);
+                })
+            {
+                worker.availability_busy.store(false, Ordering::SeqCst);
+                crate::stderr_line(&format!("starting session availability handling: {error}"));
+            }
+        }
+    }
+
+    fn wait_available(&self, connected: &Connected) -> Result<()> {
+        loop {
+            self.delivery_ready(connected)?;
+            if self.available() {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
     }
 
     pub fn connect(self: &Arc<Self>, mut cfg: Config) -> Result<()> {
@@ -732,6 +856,7 @@ impl Runtime {
         attempt: u32,
     ) -> Result<Value> {
         let _activity = self.activity()?;
+        self.wait_available(connected)?;
         if !connected.enabled.load(Ordering::SeqCst) {
             bail!("silicon disconnected");
         }
@@ -864,6 +989,9 @@ impl Runtime {
                         || !connected.enabled.load(Ordering::SeqCst)
                     {
                         break;
+                    }
+                    if !runtime.available() {
+                        continue;
                     }
                     // A panic in one batch must not end Ting processing for this Silicon.
                     let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
@@ -1038,6 +1166,7 @@ impl Runtime {
     ) -> Result<Sent> {
         let _activity = self.activity()?;
         self.validate_send(connected, caller, target, options)?;
+        self.wait_available(connected)?;
         let worker = self.worker(connected, target, options)?;
         match worker.send_as(message, caller.cloned(), control, heartbeat) {
             // The worker retired for inactivity between the lookup and the send; the session
@@ -1209,6 +1338,9 @@ impl Runtime {
             session_id,
             stopped: AtomicBool::new(false),
             retired: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            availability_busy: AtomicBool::new(false),
+            listener_epoch: AtomicUsize::new(0),
         });
         self.callers.write().recover().insert(
             capability,
@@ -1724,7 +1856,7 @@ impl Runtime {
 
     pub fn begin_restart_if_idle(&self) -> bool {
         let _gate = self.dispatch_gate.write().recover();
-        if self.stopping.load(Ordering::SeqCst) || !self.idle() {
+        if self.stopping.load(Ordering::SeqCst) || !self.available() || !self.idle() {
             return false;
         }
         self.stopping.store(true, Ordering::SeqCst);
@@ -1733,6 +1865,81 @@ impl Runtime {
 }
 
 impl Worker {
+    /// Omni has no pause opcode. Stop its execution, keeping this worker, its dispatches,
+    /// and its Omni home so recovery reopens the same conversation without replaying sends.
+    fn sync_availability(self: &Arc<Self>) -> Result<()> {
+        let runtime = self.runtime.upgrade().context("interpreter stopped")?;
+        let connected = self.connected.upgrade().context("silicon disconnected")?;
+        let _activity = runtime.activity()?;
+        let mut client = self.client.lock().recover();
+        if self.stopped.load(Ordering::SeqCst) || !connected.enabled.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if !runtime.available() {
+            if client.is_none() {
+                return Ok(());
+            }
+            return self.pause_locked(&mut client, &connected);
+        }
+        if self.paused.load(Ordering::SeqCst) {
+            let message = *runtime.recovery_message.lock().recover();
+            // The new listener waits on `paused` until the continuation has been queued.
+            // A stop-generated END must not finish the original pending dispatches.
+            if let Err(error) = self.send_locked(client, message, None, true, false) {
+                // A definite refusal must not strand recovery on a dead resumed client.
+                // Unknown acceptance returns Sent, preserving normal receipt recovery.
+                let cleanup = self.pause_locked(&mut self.client.lock().recover(), &connected);
+                return Err(match cleanup {
+                    Ok(()) => error,
+                    Err(cleanup) => error.context(format!(
+                        "cleaning up the failed resume: {}",
+                        failure::report(&cleanup)
+                    )),
+                });
+            }
+            self.paused.store(false, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    fn pause_locked(&self, client: &mut Option<Client>, connected: &Connected) -> Result<()> {
+        self.paused.store(true, Ordering::SeqCst);
+        // The closing stream must never retire this worker or fail a later execution.
+        self.listener_epoch.fetch_add(1, Ordering::SeqCst);
+        let stopped = client
+            .take()
+            .map(|active| {
+                active.call_with_timeout(
+                    Request::new(0, "stop").on(&self.session_id.to_string()),
+                    STOP_TIMEOUT,
+                )
+            })
+            .transpose();
+        let terminated = self
+            .daemon
+            .lock()
+            .recover()
+            .take()
+            .map(|daemon| terminate_child(daemon.child))
+            .transpose();
+        let mut state = self.state.lock().recover();
+        state.record.status = "paused".into();
+        state.record.save(&connected.cfg.home)?;
+        note(
+            &connected.cfg.home,
+            Some(connected.cfg.generation),
+            "runtime",
+            &state.record.isi,
+            &format!(
+                "paused Omni session {} while waiting for internet or system wake",
+                self.session_id
+            ),
+        );
+        stopped.context("asking Omni to pause by stopping its current execution")?;
+        terminated?;
+        Ok(())
+    }
+
     fn initialize(self: &Arc<Self>) -> Result<Client> {
         let connected = self
             .connected
@@ -1911,9 +2118,10 @@ impl Worker {
         *self.daemon.lock().recover() = Some(Daemon { child, log, start });
         let worker = self.clone();
         let listener_client = client.clone();
+        let epoch = self.listener_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         let listening = thread::Builder::new()
             .name(format!("isi listen {}", self.session_id))
-            .spawn(move || worker.listen(chat, listener_client));
+            .spawn(move || worker.listen(chat, listener_client, epoch));
         if let Err(error) = listening {
             let Some(Daemon { child, log, start }) = self.daemon.lock().recover().take() else {
                 bail!("could not start the Omni event listener for {address}: {error}");
@@ -1970,12 +2178,34 @@ impl Worker {
         control: bool,
         heartbeat: bool,
     ) -> Result<Sent> {
+        let runtime = self.runtime.upgrade().context("interpreter stopped")?;
+        let connected = self.connected.upgrade().context("silicon disconnected")?;
+        loop {
+            runtime.wait_available(&connected)?;
+            let client = self.client.lock().recover();
+            if self.stopped.load(Ordering::SeqCst)
+                || (runtime.available() && !self.paused.load(Ordering::SeqCst))
+            {
+                return self.send_locked(client, message, origin, control, heartbeat);
+            }
+            drop(client);
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn send_locked(
+        self: &Arc<Self>,
+        mut client: std::sync::MutexGuard<'_, Option<Client>>,
+        message: &str,
+        origin: Option<Caller>,
+        control: bool,
+        heartbeat: bool,
+    ) -> Result<Sent> {
         let runtime = self
             .runtime
             .upgrade()
             .ok_or_else(|| anyhow!("interpreter stopped"))?;
         let _activity = runtime.activity()?;
-        let mut client = self.client.lock().recover();
         if self.stopped.load(Ordering::SeqCst) {
             if self.retired.load(Ordering::SeqCst) {
                 return Err(anyhow::Error::new(Retired(self.session_id)));
@@ -2162,6 +2392,9 @@ impl Worker {
         client: &mut Option<Client>,
         error: anyhow::Error,
     ) -> anyhow::Error {
+        if self.paused.load(Ordering::SeqCst) {
+            return error;
+        }
         let disposable = {
             let state = self.state.lock().recover();
             state.record.disposable
@@ -2265,28 +2498,45 @@ impl Worker {
         Ok(())
     }
 
-    fn listen(self: Arc<Self>, mut chat: Chat, client: Client) {
+    fn listen(self: Arc<Self>, mut chat: Chat, client: Client, epoch: usize) {
         // A panic here must not leave a deaf worker that still looks alive: fail it, so the
         // next send starts a fresh one.
-        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| self.listen_loop(&mut chat, &client)))
-        {
-            self.fail(&format!(
-                "the Omni event listener for session {} panicked: {}",
-                self.session_id,
-                failure::panic_message(&*panic)
-            ));
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| {
+            self.listen_loop(&mut chat, &client, epoch)
+        })) {
+            if self.listener_current(epoch) && !self.winding_down() {
+                self.fail_listener(
+                    epoch,
+                    &format!(
+                        "the Omni event listener for session {} panicked: {}",
+                        self.session_id,
+                        failure::panic_message(&*panic)
+                    ),
+                );
+            }
         }
         // The worker has already stopped or failed and said why; a dead daemon refusing
         // the detach changes nothing.
         let _ = chat.detach();
     }
 
-    fn listen_loop(self: &Arc<Self>, chat: &mut Chat, client: &Client) {
+    fn listener_current(&self, epoch: usize) -> bool {
+        self.listener_epoch.load(Ordering::SeqCst) == epoch
+    }
+
+    fn listen_loop(self: &Arc<Self>, chat: &mut Chat, client: &Client, epoch: usize) {
         let stall = minutes_from_env("SILICON_TURN_STALL_MINUTES", 360);
         let mut last_event: Option<String> = None;
-        while !self.stopped.load(Ordering::SeqCst) {
+        while !self.stopped.load(Ordering::SeqCst) && self.listener_current(epoch) {
+            if self.paused.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            }
             match chat.next_event_timeout(Duration::from_secs(1)) {
                 Ok(Some(event)) => {
+                    if !self.listener_current(epoch) {
+                        break;
+                    }
                     let ambiguous =
                         matches!(event.event_type.as_str(), Event::START | Event::INJECTED)
                             && self
@@ -2315,20 +2565,26 @@ impl Worker {
                     let queued = chat.state().map_or(0, |state| state.queued);
                     let kind = event.event_type.clone();
                     last_event = serde_json::to_string(&event).ok();
-                    if let Err(error) = self.on_event(event, chat.idle(), queued) {
+                    if let Err(error) = self.on_event(epoch, event, chat.idle(), queued) {
                         if !self.winding_down() {
-                            self.fail(&failure::report(
-                                &error.context(format!("handling Omni {kind} event")),
-                            ));
+                            self.fail_listener(
+                                epoch,
+                                &failure::report(
+                                    &error.context(format!("handling Omni {kind} event")),
+                                ),
+                            );
                         }
                         break;
                     }
                 }
                 Ok(None) => {
+                    if !self.listener_current(epoch) || self.paused.load(Ordering::SeqCst) {
+                        continue;
+                    }
                     if chat.status() == "stopped" {
                         if !self.winding_down() {
                             let trouble = self.state.lock().recover().quote_trouble(None);
-                            self.fail(&self.with_daemon_exit(format!(
+                            self.fail_listener(epoch, &self.with_daemon_exit(format!(
                                 "Omni session {} stopped before completion; Omni's last state: {}{trouble}",
                                 self.session_id,
                                 json!(chat.state()),
@@ -2343,18 +2599,18 @@ impl Worker {
                         stall,
                         last_event.as_deref(),
                     ) {
-                        self.fail(&stalled);
+                        self.fail_listener(epoch, &stalled);
                         break;
                     }
                 }
                 Err(error) => {
-                    if !self.winding_down() {
+                    if self.listener_current(epoch) && !self.winding_down() {
                         let trouble = self.state.lock().recover().quote_trouble(None);
                         let error = anyhow::Error::new(error).context(format!(
                             "Omni event stream for session {} failed{trouble}",
                             self.session_id
                         ));
-                        self.fail(&self.with_daemon_exit(failure::report(&error)));
+                        self.fail_listener(epoch, &self.with_daemon_exit(failure::report(&error)));
                     }
                     break;
                 }
@@ -2399,6 +2655,7 @@ impl Worker {
     /// stop). Its stream ending then is expected, not a session failure.
     fn winding_down(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
+            || self.paused.load(Ordering::SeqCst)
             || self
                 .runtime
                 .upgrade()
@@ -2446,7 +2703,13 @@ impl Worker {
         Some(failure::mask(&home, &message, &[&self.capability]))
     }
 
-    fn on_event(self: &Arc<Self>, event: Event, omni_idle: bool, queued: usize) -> Result<()> {
+    fn on_event(
+        self: &Arc<Self>,
+        epoch: usize,
+        event: Event,
+        omni_idle: bool,
+        queued: usize,
+    ) -> Result<()> {
         let runtime = self
             .runtime
             .upgrade()
@@ -2481,7 +2744,8 @@ impl Worker {
                 self.unrecorded(cfg, &error, "the session history", &state.record.isi, &line);
             }
         }
-        if activity.is_none() {
+        if activity.is_none() || self.paused.load(Ordering::SeqCst) || !self.listener_current(epoch)
+        {
             return Ok(());
         }
         // Replaced providers can emit late errors/ENDs; these belong in logs, not current lifecycle.
@@ -2531,8 +2795,7 @@ impl Worker {
                     // Retire its daemon so failed receipts/Omni work cannot strand idle detection.
                     drop(state);
                     // Providers run with this session's SI_TOKEN capability in their environment.
-                    self.fail(&failure::mask(&cfg.home, &error, &[&self.capability]));
-                    return Ok(());
+                    bail!("{}", failure::mask(&cfg.home, &error, &[&self.capability]));
                 }
                 state.keep_trouble(event.provider.clone(), said);
             }
@@ -2599,7 +2862,7 @@ impl Worker {
 
     fn finish_deliveries(self: &Arc<Self>) -> Result<()> {
         let mut state = self.state.lock().recover();
-        if state.finished.is_empty() {
+        if state.finished.is_empty() || self.paused.load(Ordering::SeqCst) {
             return Ok(());
         }
         let runtime = self.runtime.upgrade().context("interpreter stopped")?;
@@ -2819,9 +3082,13 @@ impl Worker {
         Ok(target)
     }
 
-    fn fail(&self, message: &str) {
+    fn fail_listener(&self, epoch: usize, message: &str) {
+        let mut client = self.client.lock().recover();
+        if !self.listener_current(epoch) || self.winding_down() {
+            return;
+        }
         // A failed listener cannot be reused; remove it so a later send restores a fresh worker.
-        if let Err(error) = self.stop(Some(message.into())) {
+        if let Err(error) = self.stop_locked(&mut client, Some(message.into())) {
             if let Some(connected) = self.connected.upgrade() {
                 log_error(
                     &connected.cfg.home,
@@ -2888,6 +3155,9 @@ impl Worker {
     fn retire_if_idle(&self) -> Result<bool> {
         // Same lock as send: either the new message is accepted first, or it sees an ended session.
         let mut client = self.client.lock().recover();
+        if self.paused.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
         let eligible = {
             let state = self.state.lock().recover();
             (state.record.ephemeral || state.record.archived_at.is_some())
@@ -2910,7 +3180,10 @@ impl Worker {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return Ok(None),
         };
-        if self.stopped.load(Ordering::SeqCst) || client.is_none() {
+        if self.stopped.load(Ordering::SeqCst)
+            || self.paused.load(Ordering::SeqCst)
+            || client.is_none()
+        {
             return Ok(None);
         }
         let idle = {
@@ -3097,6 +3370,14 @@ impl Worker {
     }
 
     fn schedule_dna_refresh(self: &Arc<Self>) {
+        if self.paused.load(Ordering::SeqCst)
+            || self
+                .runtime
+                .upgrade()
+                .is_none_or(|runtime| !runtime.available())
+        {
+            return;
+        }
         {
             let now = Utc::now();
             let mut state = self.state.lock().recover();
@@ -3139,6 +3420,9 @@ impl Worker {
                         .upgrade()
                         .ok_or_else(|| anyhow!("interpreter stopped"))?;
                     let _activity = runtime.activity()?;
+                    if let Some(connected) = worker.connected.upgrade() {
+                        runtime.wait_available(&connected)?;
+                    }
                     if worker.stopped.load(Ordering::SeqCst) {
                         return Ok(());
                     }
@@ -3829,6 +4113,9 @@ struct Scheduler {
 
 impl Scheduler {
     fn tick(&mut self, runtime: &Arc<Runtime>) {
+        if !runtime.available() {
+            return;
+        }
         let connections: Vec<_> = runtime
             .silicons
             .read()

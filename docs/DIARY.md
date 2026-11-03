@@ -1,5 +1,11 @@
 # Implementation diary
 
+### 7.0.9 — Internet and sleep recovery
+
+Internet outages and system wake pause ISIs until internet checks have succeeded for at least 15 seconds and the system has been awake for at least 15 seconds. A fresh outage or sleep resets the wait. Recovery sends `internet is back now, continue`, `system is awake now, continue`, or both. Omni has no pause command, so the interpreter stops its execution and reopens the same session, preserving its history and accepted messages. Old event listeners cannot end the resumed worker.
+
+Queued flows, heartbeats, DNA refresh, saved-connection restoration, Ting registration, and automatic interpreter restarts wait during the interruption. Local status, logs, persistence, and routing supervision remain available. No configuration migration is required from 7.0.8; Omni remains at 0.10.5.
+
 ### 7.0.8 — Merged Claude replays
 
 The complete runtime bundles now include Omni 0.10.5. When several messages are queued for a busy Claude session, Claude merges them into one turn and replays them as one message whose blocks all but the last end with an added newline. Omni 0.10.4 accepted an echo only as written or with whitespace trimmed, so this padded form matched nothing: three identical heartbeats stayed pending, the interpreter kept the first heartbeat as unfinished, every later heartbeat to that ISI was skipped, and the interpreter never became idle enough to restart into an installed update. Omni now lets trailing whitespace differ in either direction, while leading whitespace and empty echoes still never match.

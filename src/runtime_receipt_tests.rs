@@ -43,6 +43,9 @@ impl Fixture {
             capability: String::new(),
             stopped: AtomicBool::new(false),
             retired: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            availability_busy: AtomicBool::new(false),
+            listener_epoch: AtomicUsize::new(0),
         });
         connected
             .workers
@@ -128,6 +131,180 @@ fn history(events: Vec<Event>) -> (Client, thread::JoinHandle<Request>) {
     (client, server)
 }
 
+fn commands(replies: Vec<(&'static str, Value)>) -> (Client, thread::JoinHandle<Vec<Request>>) {
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    theirs
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let client = Client::from_stream(ours).unwrap();
+    let server = thread::spawn(move || {
+        let mut reader = BufReader::new(theirs.try_clone().unwrap());
+        replies
+            .into_iter()
+            .map(|(op, result)| {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let request: Request = serde_json::from_str(&line).unwrap();
+                assert_eq!(request.op, op);
+                writeln!(
+                    theirs,
+                    "{}",
+                    json!({"id":request.id,"ok":true,"result":result})
+                )
+                .unwrap();
+                request
+            })
+            .collect()
+    });
+    (client, server)
+}
+
+#[test]
+fn internet_pause_keeps_dispatch_and_resumes_same_session_once() {
+    let fixture = Fixture::new();
+    let (client, stopped) = commands(vec![("stop", json!({"stopped":true}))]);
+    let sent = fixture.send("original task", 0, client.clone());
+    *fixture.worker.client.lock().unwrap() = Some(client);
+    fixture
+        .worker
+        .on_event(0, event(Event::START, 1, "original task"), false, 0)
+        .unwrap();
+    fixture
+        .runtime
+        .availability_changed(crate::availability::Change {
+            paused: true,
+            internet: true,
+            system: false,
+        });
+    fixture.worker.sync_availability().unwrap();
+    assert_eq!(
+        stopped.join().unwrap()[0].session,
+        Some(fixture.worker.session_id.to_string())
+    );
+    assert!(fixture.worker.paused.load(Ordering::SeqCst));
+    assert!(!fixture.worker.stopped.load(Ordering::SeqCst));
+    assert!(fixture.worker.client.lock().unwrap().is_none());
+    fixture
+        .worker
+        .on_event(0, event(Event::END, 2, "interrupted"), true, 0)
+        .unwrap();
+    assert_eq!(fixture.worker.state.lock().unwrap().pending[0].id, sent.id);
+    assert!(fixture.worker.state.lock().unwrap().finished.is_empty());
+    assert!(!fixture.worker.retire_if_idle().unwrap());
+
+    // Model the newly opened transport: the session and original dispatch stay identical.
+    let (client, resumed) = commands(vec![
+        ("status", json!({"snapshot":{"seq":3}})),
+        ("send", json!({"accepted":true})),
+    ]);
+    *fixture.worker.client.lock().unwrap() = Some(client);
+    fixture
+        .runtime
+        .availability_changed(crate::availability::Change {
+            paused: false,
+            internet: true,
+            system: false,
+        });
+    fixture.worker.sync_availability().unwrap();
+    fixture.worker.sync_availability().unwrap();
+    let requests = resumed.join().unwrap();
+    assert_eq!(
+        requests[1].session,
+        Some(fixture.worker.session_id.to_string())
+    );
+    assert_eq!(
+        requests[1].text.as_deref(),
+        Some("internet is back now, continue")
+    );
+    assert!(!fixture.worker.paused.load(Ordering::SeqCst));
+    let state = fixture.worker.state.lock().unwrap();
+    assert_eq!(state.pending.len(), 2);
+    assert_eq!(state.pending[0].id, sent.id);
+}
+
+#[test]
+fn rejected_recovery_drops_dead_transport_without_ending_session() {
+    let fixture = Fixture::new();
+    fixture.worker.paused.store(true, Ordering::SeqCst);
+    fixture
+        .runtime
+        .availability_changed(crate::availability::Change {
+            paused: false,
+            internet: false,
+            system: true,
+        });
+    let (client, server) = commands(vec![
+        ("status", json!({"snapshot":{"seq":3}})),
+        ("send", json!({"accepted":false})),
+        ("stop", json!({"stopped":true})),
+    ]);
+    *fixture.worker.client.lock().unwrap() = Some(client);
+    assert!(fixture.worker.sync_availability().is_err());
+    let requests = server.join().unwrap();
+    assert_eq!(
+        requests[1].text.as_deref(),
+        Some("system is awake now, continue")
+    );
+    assert!(fixture.worker.paused.load(Ordering::SeqCst));
+    assert!(!fixture.worker.stopped.load(Ordering::SeqCst));
+    assert!(fixture.worker.client.lock().unwrap().is_none());
+    assert!(fixture.worker.state.lock().unwrap().pending.is_empty());
+}
+
+#[test]
+fn old_listener_cannot_fail_paused_or_resumed_worker() {
+    let fixture = Fixture::new();
+    fixture
+        .worker
+        .state
+        .lock()
+        .unwrap()
+        .pending
+        .push(pending("work", 0));
+    let lock = fixture.worker.client.lock().unwrap();
+    let worker = fixture.worker.clone();
+    let failing = thread::spawn(move || worker.fail_listener(0, "old stream closed"));
+    fixture.worker.listener_epoch.store(1, Ordering::SeqCst);
+    fixture.worker.paused.store(true, Ordering::SeqCst);
+    drop(lock);
+    failing.join().unwrap();
+    fixture.worker.paused.store(false, Ordering::SeqCst);
+    fixture
+        .worker
+        .fail_listener(0, "late old failure after resume");
+    fixture
+        .worker
+        .on_event(0, event(Event::END, 2, "late old completion"), true, 0)
+        .unwrap();
+    assert!(!fixture.worker.stopped.load(Ordering::SeqCst));
+    assert_eq!(fixture.worker.state.lock().unwrap().pending.len(), 1);
+    assert!(fixture.worker.state.lock().unwrap().finished.is_empty());
+}
+
+#[test]
+fn unavailable_runtime_holds_work_and_update_restart_but_allows_shutdown() {
+    let fixture = Fixture::new();
+    fixture
+        .runtime
+        .availability_changed(crate::availability::Change {
+            paused: true,
+            internet: true,
+            system: true,
+        });
+    assert!(!fixture.runtime.begin_restart_if_idle());
+    let runtime = fixture.runtime.clone();
+    let connected = fixture.connected.clone();
+    let (done, result) = mpsc::channel();
+    let waiting = thread::spawn(move || done.send(runtime.wait_available(&connected)).unwrap());
+    assert!(result.recv_timeout(Duration::from_millis(30)).is_err());
+    fixture.runtime.stopping.store(true, Ordering::SeqCst);
+    assert!(result
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap()
+        .is_err());
+    waiting.join().unwrap();
+}
+
 #[test]
 fn expired_receipt_recovers_durable_start_without_the_send_lock() {
     let fixture = Fixture::new();
@@ -160,7 +337,7 @@ fn accepted_delivery_settles_without_awaiting_a_mid_turn_receipt() {
     // The receipt still settles the dispatch's reply when the provider takes it.
     fixture
         .worker
-        .on_event(event(Event::INJECTED, 6, "Heyy\n"), false, 0)
+        .on_event(0, event(Event::INJECTED, 6, "Heyy\n"), false, 0)
         .unwrap();
     assert_eq!(
         fixture.worker.state.lock().unwrap().pending[0].started_seq,
@@ -212,11 +389,11 @@ fn missing_earlier_duplicate_is_recovered_before_later_live_receipt() {
     let (client, server) = history(vec![event(Event::START, 6, "same"), later.clone()]);
     let first = fixture.send("same", 5, client.clone());
     let second = fixture.send("same", 6, client.clone());
-    fixture.worker.on_event(later.clone(), false, 0).unwrap();
+    fixture.worker.on_event(0, later.clone(), false, 0).unwrap();
     assert!(first.receipt.wait().unwrap_err().is::<ReceiptPending>());
     assert!(second.receipt.wait().unwrap_err().is::<ReceiptPending>());
     fixture.worker.recover_receipts(&client, 7).unwrap();
-    fixture.worker.on_event(later, false, 0).unwrap();
+    fixture.worker.on_event(0, later, false, 0).unwrap();
     server.join().unwrap();
     first.receipt.wait().unwrap();
     second.receipt.wait().unwrap();
@@ -260,11 +437,11 @@ fn receipt_recovered_after_idle_end_retires_finished_work() {
     fixture.worker.state.lock().unwrap().pending[0].heartbeat = true;
     fixture
         .worker
-        .on_event(event(Event::TEXT, 7, "done"), false, 0)
+        .on_event(0, event(Event::TEXT, 7, "done"), false, 0)
         .unwrap();
     fixture
         .worker
-        .on_event(event(Event::END, 8, ""), true, 0)
+        .on_event(0, event(Event::END, 8, ""), true, 0)
         .unwrap();
     assert!(heartbeat_unfinished(&fixture.connected, "udd", None));
     sent.wait_started().unwrap();
@@ -290,7 +467,7 @@ fn older_end_cannot_finish_a_newer_dispatch_learned_from_history() {
     server.join().unwrap();
     fixture
         .worker
-        .on_event(event(Event::END, 7, ""), true, 0)
+        .on_event(0, event(Event::END, 7, ""), true, 0)
         .unwrap();
     {
         let state = fixture.worker.state.lock().unwrap();
@@ -301,7 +478,7 @@ fn older_end_cannot_finish_a_newer_dispatch_learned_from_history() {
     }
     fixture
         .worker
-        .on_event(event(Event::END, 9, ""), true, 0)
+        .on_event(0, event(Event::END, 9, ""), true, 0)
         .unwrap();
     assert!(fixture.worker.state.lock().unwrap().pending.is_empty());
 }

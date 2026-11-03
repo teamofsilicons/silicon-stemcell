@@ -132,10 +132,10 @@ jobs:
           cd dist
           sha256sum silicon-*.tar.gz silicon-*.zip install.sh install.ps1 > SHA256SUMS
           cat > release-notes.md <<'NOTES'
-          Silicon 7.0.8 fixes an ISI that stayed busy indefinitely after Claude merged several queued messages into one turn, which also skipped every later heartbeat to it and kept the interpreter from restarting for updates.
+          Silicon 7.0.9 pauses ISIs during internet outages and after system wake, then waits at least 15 seconds for connectivity to remain stable and the system to remain awake before continuing.
 
-          Bundled Omni 0.10.5 acknowledges each message in such a merged replay. Claude ends every merged block but the last with an added newline, and Omni 0.10.4 rejected that as padding, so none of them received START or INJECTED and all stayed pending. Trailing whitespace may now differ in either direction; leading whitespace and empty echoes still never match.
+          Paused ISIs receive “internet is back now, continue” or “system is awake now, continue”, or both. Omni currently has no pause operation, so the interpreter stops execution and reopens the same session with its history and pending messages. Background flows, heartbeats, DNA refresh, connection restoration, Ting registration, and automatic interpreter restarts wait for recovery too.
 
-          Complete macOS and Linux bundles, catalog package archives, and Windows WSL2 bundles are included. No configuration migration is required from 7.0.7. Messages already stuck pending in an Omni session were delivered and should be reconciled rather than replayed. Installers preserve credentials and runtime data. Windows ARM64 remains a preview. Verify downloads against SHA256SUMS.
+          Complete macOS and Linux bundles, catalog package archives, and Windows WSL2 bundles are included. No configuration migration is required from 7.0.8. Omni remains at 0.10.5. Installers preserve credentials and runtime data. Windows ARM64 remains a preview. Verify downloads against SHA256SUMS.
           NOTES
           gh release create "$RELEASE_TAG" --verify-tag --draft --title "Silicon $RELEASE_TAG" --notes-file release-notes.md silicon-*.tar.gz silicon-*.zip install.sh install.ps1 SHA256SUMS

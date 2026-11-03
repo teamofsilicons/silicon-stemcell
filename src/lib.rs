@@ -1,5 +1,6 @@
 pub mod apps;
 pub mod auth;
+mod availability;
 pub mod cli;
 pub mod config;
 pub mod eval;

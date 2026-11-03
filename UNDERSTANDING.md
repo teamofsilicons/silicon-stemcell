@@ -63,6 +63,9 @@ this is an open source project, make the versions live on github, and let Silico
 
 what we update is just the interpretter, cli, tos deamon, etc. and that's it. never make any changes to a silicon.yaml
 
+Internet and sleep:
+Only monitor internet reachability and system sleep/wake. Pause ISIs when internet becomes unreachable or a wake is detected. Wait at least 15 seconds of continuously successful internet checks and 15 seconds awake before resuming; a new failure or sleep resets the wait. Preserve both reasons when they overlap. Send paused ISIs `internet is back now, continue` and/or `system is awake now, continue` after recovery. Omni has no pause command, so use stop and reopen on the same session. Queued work, heartbeats, DNA refresh, restore, Ting registration, and automatic interpreter update restarts wait while unavailable; local status, persistence, logging, and routing supervision continue. Startup also waits for 15 seconds of connectivity. Probe HTTPS 204 responses from connectivitycheck.gstatic.com with cp.cloudflare.com as fallback; use suspend-aware clocks for wake detection and a conservative clock/poll-gap fallback on WSL.
+
 
 Default:
 the silicon, memories, & workspace folders are templates. this is not sent to anyone. this is reference material for creating a Silicon.
