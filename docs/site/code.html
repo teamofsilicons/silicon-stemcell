@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Learn</p>
+<h1>Code</h1>
+<p class="lead">Handlers and functions use the simple parts of Python. Anything harder goes in a
+<code>.py</code> file, which you import and call the same way.</p>
+
+<h2>What you can write</h2>
+<table>
+<thead><tr><th>Kind</th><th>Allowed</th></tr></thead>
+<tbody>
+<tr><td>Statements</td><td><code>=</code>, <code>+=</code>, <code>-=</code>, <code>if</code> / <code>elif</code> / <code>else</code>, <code>for</code> / <code>break</code> / <code>continue</code>, <code>def</code> / <code>return</code>, <code>del</code>, <code>pass</code></td></tr>
+<tr><td>Values</td><td>text, numbers, <code>True</code> / <code>False</code>, lists, dicts, f-strings</td></tr>
+<tr><td>Operators</td><td><code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code> <code>and</code> <code>or</code> <code>not</code> <code>in</code> <code>+</code> <code>-</code> <code>*</code> <code>/</code></td></tr>
+<tr><td>Reading</td><td>fields (<code>ting.by</code>), indexes (<code>state["open"]</code>), unpacking (<code>for a, b in pairs:</code>)</td></tr>
+</tbody>
+</table>
+<p>Not in <code>.silicon</code>: methods like <code>.split()</code> or <code>.get()</code>, comprehensions, <code>lambda</code>,
+classes, <code>try</code> / <code>except</code>, <code>with</code>, <code>async</code>. Put those in Python.</p>
+<p>A missing field reads as empty instead of failing: <code>state["open"]</code> is <code>""</code> when nothing is
+open, and <code>reply.json.urgent</code> is empty when the isi didn't say.</p>
+
+<h2>State</h2>
+<p><code>state</code> is a dict that survives restarts. Key it by sender to keep data per person:
+<code>state[f"{ting.by}:level"]</code>.</p>
+<pre data-lang="silicon"><code>on ting.dm.new:
+    seen = state["seen"] or 0              # empty the first time
+    state["seen"] = seen + 1
+    if state["seen"] == 1000:
+        send(isi.helper, "That was our 1,000th message. Say thanks!", session=f"{ting.by}")
+    send(isi.helper, ting)
+</code></pre>
+
+<h2>Functions</h2>
+<p>Write a function with <code>def</code> and call it from any handler. Parameters can have defaults.</p>
+<pre data-lang="silicon"><code>def owner_for(ting, fallback=isi.helper):
+    if "invoice" in ting.message:
+        return isi.billing
+    if ting.by.trust >= 3:
+        return isi.desk
+    return fallback
+
+on ting.dm.new:
+    send(owner_for(ting), ting)
+</code></pre>
+<p>Keep functions in their own file and import them: <code>from routing import owner_for</code> reads
+<code>routing.silicon</code> next to this file.</p>
+
+<h2>Python</h2>
+<p>A <code>.py</code> file is real Python with every library. Import its functions by file name.</p>
+<pre data-lang="silicon"><code>from mood.py import score
+
+on ting.dm.new:
+    if score(ting.message) &lt; -0.5:
+        send(isi.desk, ting)
+    else:
+        send(isi.helper, ting)
+</code></pre>
+<pre data-lang="python"><code># mood.py
+from textblob import TextBlob
+
+def score(text):
+    return TextBlob(text).sentiment.polarity    # -1 (upset) to 1 (happy)
+</code></pre>
+<ul>
+<li>List the libraries in a <code>requirements.txt</code> next to the <code>.py</code>. They're installed when the
+silicon starts.</li>
+<li>Tings and replies come in with the same fields as in <code>.silicon</code>. Return text, numbers, lists or dicts.</li>
+<li><code>from silicon import send, state, log</code> gives Python the same built-ins as <code>.silicon</code>.</li>
+<li>Names starting with <code>_</code> are private to their file and can't be imported.</li>
+</ul>
+
+<h2>Errors are values</h2>
+<p>There's no <code>try</code> in <code>.silicon</code>. Calls return a result you can check:</p>
+<pre data-lang="silicon"><code>result = send(isi.writer, ting, session="drafts")
+if not result.ok:
+    log(f"Couldn't reach the writer: {result.error}")
+</code></pre>
+<p>Anything that fails with no code to report to, like a Python function that raised, goes to
+<a href="events.html#when-something-fails"><code>on failed:</code></a>.</p>
+
+<h2>Built-ins</h2>
+<table>
+<thead><tr><th>Built-in</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td><code>send(to, text, …)</code></td><td>Sends to an isi. Optional: <code>session</code>, <code>model</code>, <code>files</code>, <code>on_busy</code>.</td></tr>
+<tr><td><code>stop</code>, <code>restart</code>, <code>fork</code></td><td>Control a session. See <a href="sessions.html#controlling-a-session">Sessions</a>.</td></tr>
+<tr><td><code>log(text)</code></td><td>Writes to the silicon's logs.</td></tr>
+<tr><td><code>join(list)</code></td><td>Joins texts with new lines.</td></tr>
+<tr><td><code>group(tings, by=fn)</code></td><td>Groups a batch of tings by where <code>fn</code> sends them.</td></tr>
+<tr><td><code>len</code>, <code>range</code>, <code>enumerate</code></td><td>As in Python.</td></tr>
+<tr><td><code>skip</code></td><td>Returned from a function to mean "drop this one".</td></tr>
+<tr><td><code>id</code></td><td>This silicon's id.</td></tr>
+<tr><td><code>! command</code></td><td>Runs a shell command, as a line of its own or as a value.</td></tr>
+<tr><td><code>app.action(…)</code></td><td>Calls an app directly: <code>ring.call(number, "Sev 1")</code>.</td></tr>
+</tbody>
+</table>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

@@ -20,7 +20,7 @@ case ":$PATH:" in *:/usr/sbin:*) ;; *) PATH="$PATH:/usr/sbin" ;; esac
 case ":$PATH:" in *:/sbin:*) ;; *) PATH="$PATH:/sbin" ;; esac
 export PATH
 
-version=${SILICON_VERSION:-v7.0.9}
+version=${SILICON_VERSION:-v8.0.0}
 prefix=${SILICON_PREFIX:-"$HOME/.local/share/silicon"}
 manage_path=false
 if [ -z "${SILICON_PREFIX+x}" ] && [ "${SILICON_NO_PATH:-0}" != 1 ]; then manage_path=true; fi
@@ -30,7 +30,8 @@ git_rev=${SILICON_GIT_REV:-}
 dependency_bins=${SILICON_DEPENDENCY_BIN_DIR:-}
 omni_rev=5881a3ac7f889bd7d2d2d48f9371544025c92c91
 commands='silicon si omnid silicon-omni omni so caddy'
-binaries="$commands"
+# silicon-interpreter runs .silicon files; `silicon` starts it with python3, so it is not a command of its own.
+binaries="$commands silicon-interpreter"
 notices='LICENSE LICENSES/README.md LICENSES/omni-LICENSE.txt LICENSES/caddy-LICENSE.txt LICENSES/caddy-AUTHORS.txt'
 
 case "$version" in ''|*[!A-Za-z0-9._-]*) fail "SILICON_VERSION must be a release tag, without slashes, not '$version'" ;; esac
@@ -433,6 +434,8 @@ if [ -n "$source_dir" ]; then
         verify 512 "$stage/caddy-checksums" "$caddy_asset" "$stage/caddy.tar.gz"
         extract "could not extract caddy from $caddy_asset" "$stage/caddy.tar.gz" caddy "$stage/payload/bin/caddy"
     fi
+    command -v python3 >/dev/null 2>&1 || fail 'source builds require python3 to package the .silicon interpreter'
+    run 'could not package the .silicon interpreter' sh "$source_dir/interpreter/build.sh" "$stage/payload/bin/silicon-interpreter"
     printf '%s\n' "$version" > "$stage/payload/VERSION"
     run 'source checkout has no installer' cp "$source_dir/install.sh" "$stage/payload/installer.sh"
     for notice in $notices; do

@@ -1,0 +1,17 @@
+# escalate: sends a ting to a human-facing isi when the sender is upset or important.
+
+urgent_words = ["refund", "lawyer", "cancel"]
+_note = "This person may be upset or important. Answer them yourself, today."
+
+def is_urgent(ting, vip_trust=3):
+    if ting.by.trust >= vip_trust:
+        return True
+    for word in urgent_words:
+        if word in ting.message:
+            return True
+    return False
+
+def escalate(ting, to, vip_trust=3):
+    if not is_urgent(ting, vip_trust):
+        return skip
+    return send(to, f"{_note}\n\n{ting}", session=f"{ting.by}")

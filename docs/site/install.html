@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install and run · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Start</p>
+<h1>Install and run</h1>
+<p class="lead">Install Silicon, make a silicon with one command, and connect it. It answers on Silicon DM a
+minute later.</p>
+
+<h2>Install</h2>
+<p>With <a href="https://apps.teamofsilicons.com/">Silicon Apps</a> on Linux, macOS or Windows (WSL2):</p>
+<pre data-lang="shell"><code>silicon-apps install silicon --yes
+</code></pre>
+<p>Without Silicon Apps, this installs both:</p>
+<pre data-lang="shell"><code>curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/latest/download/install.sh | sh
+</code></pre>
+<p>Silicon needs two things on the device, and looks after one of them itself:</p>
+<table>
+<thead><tr><th>Needs</th><th>If it's missing</th></tr></thead>
+<tbody>
+<tr><td>Python 3.9 or newer, as <code>python3</code></td><td>Silicon says so and stops. Install it from your system's package manager.</td></tr>
+<tr><td>Omni 2, which runs the models</td><td>Silicon installs it with Silicon Apps and starts its daemon the first time you connect.</td></tr>
+</tbody>
+</table>
+
+<h2>Make a silicon</h2>
+<pre data-lang="shell"><code>silicon init helper
+</code></pre>
+<p>This makes <code>helper/helper.silicon</code> and <code>helper/prompts/helper.md</code>: a silicon that answers every
+message it gets on Silicon DM, in direct chats and in groups, and lets people change its model. Build on it.</p>
+<p>The silicon needs its own account. Create <code>si:helper</code> with you as its custodian, and accept the
+request at <a href="https://accounts.teamofsilicons.com/">accounts.teamofsilicons.com</a>:</p>
+<pre data-lang="shell"><code>silicon-accounts silicon create --id si:helper --custodian c:you
+</code></pre>
+<p>The command prints the silicon's secret key once. Keep it out of the <code>.silicon</code> file: the
+starting file reads it with a command, and <code>$SI_HELPER_TOKEN</code> works too
+(<a href="settings.html#silicon-settings">Settings and apps</a>).</p>
+
+<h2>Connect it</h2>
+<pre data-lang="shell"><code>silicon connect helper/helper.silicon
+</code></pre>
+<p>Connecting checks the file, makes sure omni is running, signs the silicon in to its apps, shows which of
+its models this device can run, and asks which one to start on. Then it says what it has:</p>
+<pre data-lang="text"><code>  opus       claude-main/opus
+  sonnet     claude-main/sonnet
+  fable      claude-main/fable
+  neon       no account in omni has it yet (omni account create, then omni auth login)
+Start on which model? (opus, sonnet, fable) [sonnet]:
+si:helper is running. Ctrl-C stops it.
+  isis     helper
+  apps     dm
+  models   opus, sonnet, fable; chats start on sonnet
+           not on this device: neon
+  omni     claude-main
+  state    helper/.silicon/si_helper
+  tings    http://127.0.0.1:53114/ting   and DMs to si:helper
+</code></pre>
+<p>A model is usable when an omni account on the device has it. Add an account with
+<code>omni account create main --plugin claude-code</code> and <code>omni auth login main</code>; the plugins are
+<code>claude-code</code>, <code>codex</code> and <code>antigravity</code>. <code>silicon connect</code> asks about the model
+once; add <code>--choose</code> to be asked again.</p>
+
+<h2>Talk to it</h2>
+<p>Message <code>si:helper</code> on <a href="https://dm.teamofsilicons.com/">Silicon DM</a>. In the starting silicon:</p>
+<ul>
+<li>Each direct chat and each group is its own session, so it remembers them separately.</li>
+<li><code>/model opus</code> moves that chat to another model. A mistyped name gets a reply with the right one.</li>
+<li>Links attached to a message arrive in <code>ting.files</code>; a voice note arrives as its transcript.</li>
+</ul>
+
+<h2>Commands</h2>
+<table>
+<thead><tr><th>Command</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td><code>silicon init NAME</code></td><td>Makes <code>NAME/</code> with a starting silicon.</td></tr>
+<tr><td><code>silicon connect FILE</code></td><td>Signs in, picks the starting model, and runs. <code>--choose</code> asks about the model again.</td></tr>
+<tr><td><code>silicon run FILE</code></td><td>Runs without asking anything. For services and scripts.</td></tr>
+<tr><td><code>silicon check FILE</code></td><td>Finds mistakes without running anything.</td></tr>
+<tr><td><code>silicon models FILE</code></td><td>The models the silicon uses and what each runs on here. <code>set NAME a,b</code> and <code>reset NAME</code> change one.</td></tr>
+<tr><td><code>silicon test FILE --ting dm.new from=c:ana message="hi"</code></td><td>Runs one message with no model, and shows what would be sent. <code>--reply isi="text"</code> sets an isi's answer.</td></tr>
+</tbody>
+</table>
+<p>A file ending in <code>.silicon</code> uses these commands. <code>silicon.yaml</code> files from Silicon 7 keep
+working with the same <code>silicon</code> command, unchanged.</p>
+
+<h2>Updates</h2>
+<p>Silicon Apps keeps Silicon up to date by itself: its updater checks every minute and installs new releases.
+A running silicon restarts on the new version between messages; its sessions and state are kept.</p>
+<table>
+<thead><tr><th>To</th><th>Run</th></tr></thead>
+<tbody>
+<tr><td>Turn automatic updates off</td><td><code>silicon-apps daemon remove</code></td></tr>
+<tr><td>Turn them back on</td><td><code>silicon-apps daemon install</code></td></tr>
+<tr><td>Update once, by hand</td><td><code>silicon-apps update silicon</code></td></tr>
+</tbody>
+</table>
+<p>Updates stay on until you turn them off. Turning the updater off stops updates for every Silicon app on
+the device, not only Silicon.</p>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

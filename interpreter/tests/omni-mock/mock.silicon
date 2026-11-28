@@ -1,0 +1,48 @@
+# e2e against the real omni v2 daemon with its mock plugin.
+id   = "si:e2e"
+apps = [dm]
+
+models:
+    main    = [mock-a/mock-smart, mock-b/mock-smart]
+    backup  = [mock-a/mock-fail-429, mock-b/mock-fast]
+    dead    = [mock-a/mock-fail-429]
+    quick   = mock-a/mock-fast
+
+isi echo:
+    model = main
+    dna   = ["You are echo."]
+
+isi doomed:
+    model    = dead
+    dna      = ["You are doomed."]
+    talks_to = [echo]
+
+isi flaky:
+    model = backup
+    dna   = ["You are flaky."]
+
+on ting.dm.new:
+    if ting.command == "flaky":
+        send(isi.flaky, ting.message)
+    elif ting.command == "doomed":
+        send(isi.doomed, ting.message)
+    elif ting.command == "urgent":
+        send(isi.echo, ting.message, on_busy="interrupt")
+    elif ting.command == "note":
+        send(isi.echo, ting.message, on_busy="note")
+    elif ting.command == "quick":
+        send(isi.echo, ting.message, model=quick)
+    elif ting.command == "fork":
+        state["fork"] = fork(isi.echo.session(f"{ting.by}"), into="copy")
+        send(isi.echo, "in the copy", session="copy")
+    else:
+        send(isi.echo, ting.message)
+
+on isi.echo.reply:
+    state["replies"] = (state["replies"] or []) + [reply.text]
+
+on isi.flaky.reply:
+    state["flaky"] = reply.text
+
+on failed:
+    state["failed"] = f"{event.what}: {event.error}"

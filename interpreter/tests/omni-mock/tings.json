@@ -1,0 +1,72 @@
+[
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:ana",
+   "message": "first message"
+  }
+ },
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:ana",
+   "message": "second message"
+  }
+ },
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:ana",
+   "message": "/quick third on another model"
+  }
+ },
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:ana",
+   "message": "press the button with a tool"
+  }
+ },
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:ana",
+   "message": "/fork"
+  }
+ },
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:ana",
+   "message": "/flaky please answer"
+  }
+ },
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:ana",
+   "message": "/doomed please answer"
+  }
+ },
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:ana",
+   "message": "after a restart, do you remember?"
+  }
+ },
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:bo",
+   "message": "do something slow"
+  }
+ },
+ {
+  "type": "dm.msg.received",
+  "data": {
+   "from": "c:bo",
+   "message": "/urgent stop that and do this"
+  }
+ }
+]

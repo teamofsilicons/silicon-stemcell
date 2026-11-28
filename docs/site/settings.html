@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings and apps · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Learn</p>
+<h1>Settings and apps</h1>
+<p class="lead">The top of a file describes the silicon: who it is, where it lives and which apps it
+uses.</p>
+
+<h2>How a file reads</h2>
+<table>
+<thead><tr><th>Write</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code># text</code></td><td>A comment. Start a file with one that says what the silicon does.</td></tr>
+<tr><td><code>name = value</code></td><td>A setting. One per line.</td></tr>
+<tr><td><code>"si:helper"</code></td><td>Text, taken as written.</td></tr>
+<tr><td><code>dm</code>, <code>prompts/a.md</code></td><td>A name: an app, an isi, a model or a file path.</td></tr>
+<tr><td><code>[dm, ring]</code></td><td>A list.</td></tr>
+<tr><td><code>13m</code>, <code>2h</code>, <code>1d</code>, <code>13</code></td><td>A duration. A plain number means minutes.</td></tr>
+<tr><td><code>50messages</code></td><td>A count.</td></tr>
+<tr><td><code>! pwd</code></td><td>Runs a shell command and uses what it prints.</td></tr>
+<tr><td><code>f"Hi {name}"</code></td><td>Text with values filled in. <code>"""…"""</code> spans several lines.</td></tr>
+<tr><td><code>isi helper:</code></td><td>A block. The indented lines under it belong to it.</td></tr>
+</tbody>
+</table>
+
+<h2>Silicon settings</h2>
+<pre data-lang="silicon"><code>id    = "si:trainer"
+token = ! security find-generic-password -s si-trainer -w   # or leave it out (below)
+home  = ! pwd                                               # where it lives; this is the default
+apps  = [dm, ring, write]
+</code></pre>
+<table>
+<thead><tr><th>Setting</th><th>Value</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td><code>"si:handle"</code> or <code>anon</code></td><td>The silicon's account.</td></tr>
+<tr><td><code>token</code></td><td>text, <code>! command</code>, or left out</td><td>The silicon's token. Write it, get it from a command, or leave it out to read it from the environment, named after <code>id</code>: <code>si:trainer</code> reads <code>$SI_TRAINER_TOKEN</code>.</td></tr>
+<tr><td><code>home</code></td><td>a path, or <code>! command</code></td><td>Where the silicon lives. Defaults to the file's folder.</td></tr>
+<tr><td><code>apps</code></td><td>a list of app ids</td><td>The apps every isi can use.</td></tr>
+</tbody>
+</table>
+<p>There's no timezone setting. The silicon uses its account's timezone, or UTC if it has none.</p>
+
+<h2>App settings</h2>
+<p>Each app has its own settings, like the chat a telegram bot posts to or the voice peek speaks with. Set
+them in an <code>app</code> block:</p>
+<pre data-lang="silicon"><code>apps = [telegram, peek]
+
+app telegram:
+    chat     = "@acme-team"
+    commands = [start, help]
+
+app peek:
+    voice  = "JBFqnCBsd6RMkjVDRZzb"
+    notify = [speech_finished, show_dismissed]
+</code></pre>
+<p>A setting left out of the file comes from, in order:</p>
+<ol>
+<li><strong>Setup.</strong> <code>si setup</code> asks for it once and stores it in the silicon's account. Change it
+later with <code>si app config telegram bot_token</code>.</li>
+<li><strong>The environment</strong>, named <code>&lt;APP&gt;_&lt;SETTING&gt;</code>: <code>$TELEGRAM_BOT_TOKEN</code>.</li>
+<li><strong>The app's default</strong>, if it has one.</li>
+</ol>
+<div class="note"><p><strong>An app's secrets are never written in the file.</strong> Settings an app marks secret, like a bot
+token or an API key, come only from setup or the environment, and the silicon won't start if a file contains one.</p></div>
+
+<h2>One silicon, many people</h2>
+<p>A silicon is one team that everyone talks to. To keep people apart, use what's already there:</p>
+<ul>
+<li><strong>Conversations:</strong> leave <code>session=</code> out of <code>send</code> and each sender gets their own
+session. <code>c:ana</code> and <code>si:cat</code> never see each other's messages.</li>
+<li><strong>Memory:</strong> a file per person, like <code>memories/people/c:ana.md</code>, that the isi's prompt tells it
+to read and keep up to date.</li>
+<li><strong>Data in code:</strong> <code>state</code> keyed by sender, like <code>state[f"{ting.by}:level"]</code>.</li>
+</ul>
+<p>The <a href="examples.html#a-tutor-for-everyone">tutor example</a> does all three. Isis aren't sandboxed: they
+need the whole computer to do their work.</p>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

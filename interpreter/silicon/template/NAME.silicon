@@ -1,0 +1,32 @@
+# NAME: answers every message it gets on Silicon DM, in direct chats and groups. Build on top of this.
+#
+#   silicon connect NAME.silicon      sign in, pick the model to start on, and run
+
+id    = "si:NAME"
+token = ! jq -r .stk ~/.config/silicon/si-NAME/credentials.json     # or leave this line out and set $SI_NAME_TOKEN
+apps  = [dm]
+
+# The full list of models this silicon may use. People switch with /model <name>.
+models:
+    opus    = claude/opus
+    sonnet  = claude/sonnet
+    fable   = claude/fable
+    neon    = gemini/neon
+    default = sonnet
+
+isi helper:
+    dna = [prompts/helper.md]
+
+on ting.dm.new:
+    chat = ting.conversation                    # one session per direct chat, and one per group
+    current = state[f"{chat}:model"] or "default"
+    if ting.command != "model":
+        send(isi.helper, ting, session=chat, model=current)
+    elif ting.args in models:
+        state[f"{chat}:model"] = ting.args
+        send(isi.helper, f"{ting.by} switched the chat {chat} to the model '{ting.args}'. Tell them it is done, in one short message.", session=chat, model=ting.args)
+    else:
+        send(isi.helper, f"{ting.by} wrote '{ting.message}' in the chat {chat}, but this device can't run that. It can run {models}, and this chat is on '{current}'. If they mistyped, tell them the exact /model line to send. If it is a model your prompt lists as not available here, say why.", session=chat, model=current)
+
+on failed:
+    log(f"{event.what}: {event.error}")

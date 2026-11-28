@@ -1,6 +1,15 @@
-# Silicon 7.0.9
+# Silicon 8.0.0
 
-A local Rust interpreter for `silicon.yaml`: connect Silicons, route JSON events through YAML flows, run internal Silicons with Omni, and manage sessions and applications.
+The local interpreter for Silicons. Silicon 8 adds the `.silicon` language: one readable file that names a Silicon's internal Silicons (isis), their models and prompts, and what happens on each event. `silicon.yaml` files from Silicon 7 keep working with the same command, unchanged.
+
+```sh
+silicon init helper                       # a starting Silicon that answers every DM
+silicon connect helper/helper.silicon     # sign in, pick the model to start on, and run
+```
+
+`.silicon` files run on the bundled interpreter in [`interpreter/`](interpreter/), which needs `python3` 3.9 or newer and Omni 2; Silicon installs Omni with Silicon Apps when it is missing. The language, commands and examples are at [docs.teamofsilicons.com](https://docs.teamofsilicons.com/).
+
+For `silicon.yaml`, this is a local Rust interpreter: connect Silicons, route JSON events through YAML flows, run internal Silicons with Omni, and manage sessions and applications.
 
 Silicon sends no telemetry, including to Space Station. Diagnostic logs and session history stay local.
 
@@ -15,16 +24,18 @@ silicon-apps install silicon --yes
 For complete setup on macOS and Linux (including Silicon Apps):
 
 ```sh
-curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v7.0.9/install.sh | sh
+curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.0/install.sh | sh
 ```
 
 Windows PowerShell:
 
 ```powershell
-irm https://github.com/teamofsilicons/silicon-stemcell/releases/download/v7.0.9/install.ps1 | iex
+irm https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.0/install.ps1 | iex
 ```
 
-[Release notes and checksums](https://github.com/teamofsilicons/silicon-stemcell/releases/tag/v7.0.9). The catalog supports Linux and macOS on x64/ARM64 and Windows x64. Complete bundle installers are also available. Windows uses WSL2; first setup may require administrator access and a restart. Windows ARM64 remains a preview.
+[Release notes and checksums](https://github.com/teamofsilicons/silicon-stemcell/releases/tag/v8.0.0). The catalog supports Linux and macOS on x64/ARM64 and Windows x64. Complete bundle installers are also available. Windows uses WSL2; first setup may require administrator access and a restart. Windows ARM64 remains a preview.
+
+**Upgrading to 8.0:** nothing to change. Existing `silicon.yaml` Silicons run as before; Omni stays at 0.10.5 for them, and Omni 2 is installed beside it the first time a `.silicon` file is connected.
 
 **Upgrading to 7.0:** stop the interpreter, back up your Silicon home, remove the retired ownership fields from YAML, and use your Silicon Accounts identity and token. Keep the same YAML path and home to retain sessions. Follow the [migration procedure](docs/PUBLIC-IDENTIFIER-MIGRATION.md), then compile and reconnect. The installer does not rewrite your configuration.
 
@@ -39,7 +50,7 @@ The installer supplies Silicon, Caddy, Omni 0.10.5, and Silicon Apps. Each conne
 
 Declare apps under each ISI's `apps`; the interpreter installs and authenticates their union, including apps supplied by Starter ISIs. Reusable `starter:gene:ID`, `starter:function:ID`, and `starter:isi:ID` definitions are cached in `.fromstarter` and refreshed on connection. Native YAML flows support loops, functions, conditionals, aggregation, and durable delivery retries.
 
-Start with [installation and your first Silicon](https://docs.teamofsilicons.com/#start-here). The [complete guide](docs/GUIDE.md) covers configuration, flows, sessions, application contracts, and development. See [Accounts integration](ACCOUNTS.md), [Apps installation and publication](docs/APPS.md), and the [source specification](UNDERSTANDING.md). The `stemcell/` directory contains reference material; create your own configuration using the guide.
+Start with [Install and run](https://docs.teamofsilicons.com/install). For `silicon.yaml`, the [complete guide](docs/GUIDE.md) covers configuration, flows, sessions, application contracts, and development. See [Accounts integration](ACCOUNTS.md), [Apps installation and publication](docs/APPS.md), and the [source specification](UNDERSTANDING.md). The `stemcell/` directory contains reference material; create your own configuration using the guide.
 
 ```sh
 cargo build --locked --release

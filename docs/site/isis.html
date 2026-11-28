@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Isis and models · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Learn</p>
+<h1>Isis and models</h1>
+<p class="lead">An isi is one worker in your silicon: a model, a prompt, and the rules for when it wakes
+up on its own.</p>
+
+<pre data-lang="silicon"><code>isi coach:
+    model       = fast
+    dna         = [prompts/coach.md, memories/habits.md]
+    talks_to    = [planner]
+    heartbeat   = 1d, "If the carbon hasn't checked in today, nudge them. Otherwise stay quiet."
+    new_session = 1d and 40messages, "First save today's progress to memories/habits.md."
+</code></pre>
+
+<h2>What an isi can say</h2>
+<table>
+<thead><tr><th>Keyword</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>model</code></td><td>The model it runs on. Required. See <a href="#models">Models</a>.</td></tr>
+<tr><td><code>dna</code></td><td>What makes up its prompt, in order: files, text, command output, genes and skills.</td></tr>
+<tr><td><code>talks_to</code></td><td>The isis it may message. Each isi lists its own.</td></tr>
+<tr><td><code>apps</code></td><td>Extra apps for this isi only, on top of the silicon's.</td></tr>
+<tr><td><code>heartbeat</code></td><td>Wakes it every so often with a message: <code>1d, "Check in."</code></td></tr>
+<tr><td><code>new_session</code></td><td>Suggests a fresh session once both the time and the message count have passed. The message says what to save first.</td></tr>
+<tr><td><code>refresh</code></td><td>How often the dna is put together again. Defaults to <code>30m</code>.</td></tr>
+<tr><td><code>max_calls</code></td><td>The most model calls one run may make. Reaching it stops the run.</td></tr>
+<tr><td><code>temperature</code>, <code>tool_use</code>, <code>parallel_tools</code></td><td>Model controls that work with API keys and local models (below).</td></tr>
+</tbody>
+</table>
+
+<h2>dna: what goes in the prompt</h2>
+<p>dna can hold files, text, the output of a command, skills, and lists you keep in a variable. Files in
+<code>memories/</code> are a good place for what an isi learns, because it can edit them and they're read
+again at every refresh.</p>
+<pre data-lang="silicon"><code>shared = [prompts/tone.md, prompts/tools.md]
+rules  = "Never promise a date you can't keep."
+
+isi support:
+    model = fast
+    dna   = [prompts/support.md, rules, memories/customers.md, skills/refunds,
+             ! prompts/on-call.sh] + shared
+</code></pre>
+<p><code>! prompts/on-call.sh</code> runs the script and puts what it prints in the prompt, so it can carry
+fresh information like who's on call today. <code>skills/refunds</code> is a skill: a folder with a
+<code>SKILL.md</code>. Only its name and description go in the prompt, and the isi reads the rest when a
+refund comes up.</p>
+
+<h2>Models</h2>
+<p>Models run through <a href="https://omni.teamofsilicons.com/">omni</a>, and you write them the way omni does.
+Name the kind of work, a model, or a list.</p>
+<pre data-lang="silicon"><code>model = research                                   # one of omni's categories
+model = claude/opus/latest/high                    # one model: family/name/version/effort
+model = [claude/opus, claude/sonnet, gemini/neon]  # the first that can run, in order
+model = smart                                      # a name this file defines (below)
+</code></pre>
+<table>
+<thead><tr><th>Form</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td>Category</td><td><code>design</code>, <code>code</code>, <code>research</code>, <code>fast</code>, <code>economy</code>, <code>open-weight</code>. Omni keeps a list of models for each and uses the first one you have.</td></tr>
+<tr><td>Model address</td><td>Family, name, version, effort, then <code>fast</code> if you want it: <code>claude/opus/&gt;4.5/high/fast</code>. Only the family is required. <code>claude/opus</code> is the latest opus at medium effort.</td></tr>
+<tr><td>A list</td><td>Use the first that can run. When one fails, omni starts again from the top. A session keeps its history when it moves.</td></tr>
+<tr><td>Which account</td><td>Omni's job. It uses your biggest subscription first and takes turns between equal ones.</td></tr>
+</tbody>
+</table>
+
+<h3>Naming your models</h3>
+<p>A <code>models:</code> block gives names to the models a silicon uses. Once a file has one, it's the full list:
+every isi uses a name from it. An isi with no <code>model</code> line uses <code>default</code>.</p>
+<pre data-lang="silicon"><code>models:
+    smart   = [claude/opus/latest/high, gpt/astra/latest/high]
+    cheap   = [economy, open-weight]
+    default = [claude/sonnet, gpt/sol]
+
+isi front:
+    model = cheap
+    dna   = [prompts/front.md]
+
+isi helper:                       # no model line: runs on default
+    dna = [prompts/helper.md]
+</code></pre>
+<p>This is what lets you share a silicon. Whoever runs it can point each name at the models and accounts on their
+device, without touching the file:</p>
+<pre data-lang="shell"><code>silicon models desk.silicon                # every name, what it runs on, who uses it
+silicon models desk.silicon set cheap work-claude/claude-haiku-5-5,home-claude/claude-haiku-5-5
+silicon setup desk.silicon                 # asks for each name in turn
+</code></pre>
+
+<h3>Model controls</h3>
+<p><code>temperature</code>, <code>tool_use</code> and <code>parallel_tools</code> work when the isi runs through an API key
+or a local model. On a subscription they're dropped.</p>
+<pre data-lang="silicon"><code>isi triage:
+    model          = gpt/4o
+    temperature    = 0          # steady answers; the model's own default otherwise
+    tool_use       = required   # auto (default), required, none, or one tool's name
+    parallel_tools = False      # at most one tool call per reply
+    dna            = [prompts/triage.md]
+</code></pre>
+
+<h3>When the model changes</h3>
+<p>If omni moves a session to another model, <code>on model_change:</code> runs. You can also run one message on a
+chosen model with <code>send(..., model=...)</code>.</p>
+<pre data-lang="silicon"><code>on model_change:
+    send(event.isi, f"You are now running on {event.model}. Re-read the task.", session=event.session)
+
+on ting.dm.new:
+    if ting.command == "deep":
+        send(isi.helper, ting, model=claude/opus/latest/max)
+    else:
+        send(isi.helper, ting)
+</code></pre>
+
+<h2>Isis from elsewhere</h2>
+<p>An isi can also come from an app, a folder or the registry. It becomes one of yours when an
+<code>isi</code> line names it. See <a href="registry.html">Imports and the registry</a>.</p>
+<pre data-lang="silicon"><code>from i:researcher import researcher
+
+isi researcher(topic = "climate policy")
+isi ring.caller(model_var = fast)
+</code></pre>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

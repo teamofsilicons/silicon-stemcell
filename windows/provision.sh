@@ -185,7 +185,7 @@ if [ ! -f "$release/VERSION" ]; then
 import pathlib, sys, tarfile
 commands = 'silicon si omnid silicon-omni omni so caddy'.split()
 notices = 'README.md omni-LICENSE.txt caddy-LICENSE.txt caddy-AUTHORS.txt'.split()
-expected = {'VERSION', 'installer.sh', 'LICENSE'} | {'bin/' + name for name in commands} | {'LICENSES/' + name for name in notices}
+expected = {'VERSION', 'installer.sh', 'LICENSE', 'bin/silicon-interpreter'} | {'bin/' + name for name in commands} | {'LICENSES/' + name for name in notices}
 with tarfile.open(sys.argv[1]) as archive:
     files = [member for member in archive.getmembers() if not member.isdir()]
     names = [m.name for m in files]

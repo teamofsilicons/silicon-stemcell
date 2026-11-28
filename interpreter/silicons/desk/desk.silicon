@@ -1,0 +1,64 @@
+# desk: a support desk. Uses an isi from a local package twice, a function package, a models list people can
+# re-point per device, and session controls.
+
+from isis/researcher import researcher
+from escalate import *
+
+id   = "si:desk"
+apps = [dm, inbox]
+
+app inbox:
+    queue = "support"
+
+models:
+    smart = [claude/opus/latest/high, gpt/astra/latest/high, gemini/neon/latest/high]
+    cheap = [economy, open-weight]
+
+greeting = """
+Welcome to the desk.
+Say what you need.
+"""
+
+isi front:
+    model    = cheap
+    dna      = [prompts/front.md, greeting]
+    talks_to = [billing, product, human]
+
+isi billing = researcher(topic = "billing and refunds", reports_to = front)
+isi product = researcher(topic = "how the product works", reports_to = front, depth = "deep")
+
+isi human:
+    model = smart
+    dna   = [prompts/human.md]
+
+mode = ! echo on
+
+if mode == "on":
+    log_everything = True
+else:
+    log_everything = False
+
+def summary(session):
+    return f"Summarise this conversation in three lines:\n{isi.front.session(session).history}"
+
+on ting.dm.new:
+    who = f"{ting.by}"
+    if log_everything:
+        log(f"{who}: {ting.message}")
+    if ting.command == "reset":
+        restart(isi.front.session(who))
+    elif ting.command == "branch":
+        fork(isi.front.session(who), into=f"{who}:branch")
+        send(isi.front, "Try a different answer to the last question.", session=f"{who}:branch")
+    elif ting.command == "think":
+        send(isi.front, ting, model=smart)
+    elif ting.command == "handoff":
+        send(isi.human, summary(who), session=who)
+    elif escalate(ting, to=isi.human) == skip:
+        send(isi.front, ting)
+
+on every 30m:
+    state["sweeps"] = (state["sweeps"] or 0) + 1
+
+on failed:
+    log(f"{event.what}: {event.error}")

@@ -1,0 +1,12 @@
+# researcher: answers questions about one topic.
+#   topic        what it knows about
+#   reports_to   the isi that gets its findings
+#   depth        "quick" or "deep"
+
+isi researcher(topic, reports_to, depth = "quick"):
+    if depth == "deep":
+        model = smart
+    else:
+        model = cheap
+    dna      = [prompts/researcher.md, f"Your topic: {topic}."]
+    talks_to = [reports_to]

@@ -1,0 +1,50 @@
+# scout: a planner splits a question, researchers answer the parts in parallel, a writer merges them.
+
+id   = "si:scout"
+apps = [dm, browser]
+
+isi planner:
+    model = fast
+    dna   = [prompts/planner.md]
+
+isi researcher:
+    model     = research
+    dna       = [prompts/researcher.md]
+    max_calls = 40
+
+isi writer:
+    model = [claude/opus/latest/high, gemini/neon/latest/high]
+    dna   = [prompts/report.md]
+
+on ting.dm.new:
+    send(isi.planner, ting)
+
+on isi.planner.reply:
+    job = reply.session
+    questions = reply.json.questions
+    if not questions:
+        send(isi.writer, f"Answer this directly: {reply.input}", session=job)
+        return
+    state[job] = {"question": reply.input, "left": len(questions), "answers": []}
+    for i, question in enumerate(questions):
+        part = f"{job}/{i}"
+        state[part] = job
+        send(isi.researcher, question, session=part)
+
+on isi.researcher.reply:
+    job = state[reply.session]
+    del state[reply.session]
+    state[job]["answers"] += [reply.text]
+    state[job]["left"] -= 1
+    if state[job]["left"] == 0:
+        send(isi.writer, join([f"Question: {state[job]['question']}"] + state[job]["answers"]), session=job)
+        del state[job]
+
+on isi.researcher.failed:
+    job = state[event.session]
+    log(f"a researcher failed on {event.session}: {event.error}")
+    state[job]["answers"] += ["(one part could not be researched)"]
+    state[job]["left"] -= 1
+    if state[job]["left"] == 0:
+        send(isi.writer, join([f"Question: {state[job]['question']}"] + state[job]["answers"]), session=job)
+        del state[job]

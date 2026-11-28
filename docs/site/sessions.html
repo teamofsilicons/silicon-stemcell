@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sessions · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Learn</p>
+<h1>Sessions</h1>
+<p class="lead">A session is one ongoing conversation of an isi. An isi can have many at once, and they
+never see each other's history.</p>
+
+<h2>Naming sessions</h2>
+<p>Every message lands in a named session. If a session with that name doesn't exist yet, it's created.
+Sessions are kept until you restart them, so a conversation can always continue.</p>
+<pre data-lang="silicon"><code>send(isi.helper, ting)                                    # one session per sender
+send(isi.coach, ting, session="main")                     # one conversation for everything
+send(isi.reviewer, ting, session=f"pr-{ting.data.number}")  # one per pull request
+send(isi.writer, ting, session=ting.conversation)         # one per chat thread
+</code></pre>
+<table>
+<thead><tr><th>Name</th><th>Gives you</th></tr></thead>
+<tbody>
+<tr><td>left out</td><td>The sender's id, like <code>c:ana</code>: one conversation per person.</td></tr>
+<tr><td>fixed text</td><td>A small, known set: <code>"main"</code>, <code>"alerts"</code>, <code>"lessons"</code>.</td></tr>
+<tr><td>built from the ting</td><td>One per thread, pull request, ticket or incident.</td></tr>
+</tbody>
+</table>
+<p>Names belong to one isi, so <code>"main"</code> on the coach and <code>"main"</code> on the planner are different
+conversations.</p>
+
+<h2>Fresh starts</h2>
+<p>Long sessions get slow and lose focus. <code>new_session</code> asks the isi to save what matters and start
+fresh once enough time and messages have passed:</p>
+<pre data-lang="silicon"><code>isi coach:
+    model       = fast
+    dna         = [prompts/coach.md, memories/habits.md]
+    new_session = 1d and 40messages, "First save today's progress to memories/habits.md."
+</code></pre>
+
+<h2>Controlling a session</h2>
+<p>A <strong>run</strong> is one turn of a session: from the message that wakes it to its final reply. Code can
+step in while it runs. Each of these takes a session, written <code>isi.writer.session("name")</code>.</p>
+<table>
+<thead><tr><th>Write</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td><code>stop(s)</code></td><td>Stops the run in progress. The history stays.</td></tr>
+<tr><td><code>restart(s)</code></td><td>Stops any run, archives the history, and starts the same name again, empty.</td></tr>
+<tr><td><code>fork(s, into="name")</code></td><td>Copies the history into a new session. From then on they're separate.</td></tr>
+<tr><td><code>s.history</code></td><td>The history as readable text.</td></tr>
+</tbody>
+</table>
+<pre data-lang="silicon"><code>on ting.dm.new:
+    chat = isi.writer.session(ting.conversation)
+    if ting.command == "stop":
+        stop(chat)
+    elif ting.command == "fresh":
+        restart(chat)
+    elif ting.command == "branch":
+        fork(chat, into=f"{ting.conversation}-branch")
+    else:
+        send(isi.writer, ting, session=ting.conversation, on_busy="note")
+</code></pre>
+
+<h3>Messages that arrive mid-run</h3>
+<p><code>on_busy</code> on <code>send</code> says what happens when the session is already working:</p>
+<table>
+<thead><tr><th>Value</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td><code>"queue"</code></td><td>Delivered when the current run ends. The default.</td></tr>
+<tr><td><code>"interrupt"</code></td><td>Stops the run, then sends.</td></tr>
+<tr><td><code>"note"</code></td><td>The running turn sees it at its next step, like a person adding a comment.</td></tr>
+</tbody>
+</table>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

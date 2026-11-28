@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Examples · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Examples</p>
+<h1>Examples</h1>
+<p class="lead">Five complete silicons, from one isi to an incident pager. Each one is the whole file; its
+prompts live in a <code>prompts/</code> folder next to it.</p>
+
+<h2>Helper</h2>
+<p>One isi answers every DM. Each person gets their own conversation.</p>
+<pre data-lang="silicon"><code>id   = "si:helper"
+apps = [dm]
+
+isi helper:
+    model = fast
+    dna   = [prompts/helper.md]
+
+on ting.dm.new:
+    send(isi.helper, ting)
+</code></pre>
+
+<h2>Habit coach</h2>
+<p>A coach for one person. DMs and reminders land in one conversation. It checks in every day, and saves
+progress to memory before it starts a fresh session.</p>
+<pre data-lang="silicon"><code>id   = "si:coach"
+apps = [dm, remind]
+
+isi coach:
+    model       = fast
+    dna         = [prompts/coach.md, memories/habits.md]
+    heartbeat   = 1d, "Check memories/habits.md. If the carbon hasn't checked in today, nudge them. Otherwise stay quiet."
+    new_session = 1d and 40messages, "First save today's progress to memories/habits.md."
+
+on ting.dm.new:
+    send(isi.coach, ting, session="main")
+
+on ting.remind:
+    send(isi.coach, ting, session="main")
+</code></pre>
+<ul>
+<li><code>session="main"</code> keeps everything in one ongoing conversation.</li>
+<li><code>memories/habits.md</code> is in the coach's dna, so what it saves there is in its prompt from then on.</li>
+</ul>
+
+<h2>A tutor for everyone</h2>
+<p>One tutor and one quizmaster for everyone who writes. Each person has their own conversations and their
+own progress file. <code>/quiz</code> goes to the quizmaster, and every Monday it quizzes each person.</p>
+<pre data-lang="silicon"><code>id   = "si:tutor"
+apps = [dm, remind]
+
+isi tutor:
+    model       = fast
+    dna         = [prompts/tutor.md]          # each person's progress is in memories/people/&lt;their id&gt;.md
+    talks_to    = [quizmaster]
+    new_session = 1d and 60messages, "First save what this person learned today to memories/people/&lt;their id&gt;.md."
+
+isi quizmaster:
+    model    = fast
+    dna      = [prompts/quizmaster.md]
+    talks_to = [tutor]
+
+on ting.dm.new:
+    person = f"{ting.by}"
+    people = state["people"] or []
+    if not person in people:
+        state["people"] = people + [person]
+    if ting.command == "quiz":
+        send(isi.quizmaster, ting, session=f"{person}:quiz")
+    else:
+        send(isi.tutor, ting, session=f"{person}:lessons")
+
+on ting.remind:
+    send(isi.tutor, ting, session=f"{ting.by}:lessons")
+
+on schedule("0 10 * * 1"):                   # Mondays at 10:00, in the account's timezone
+    for person in state["people"]:
+        send(isi.quizmaster, f"Quiz {person} on what memories/people/{person}.md says they learned this week.", session=f"{person}:quiz")
+</code></pre>
+<ul>
+<li>Sessions named after the sender keep each person's lessons and quizzes apart.</li>
+<li>Each person's progress lives in their own file under <code>memories/people/</code>, which the prompts tell both
+isis to read and update.</li>
+<li><code>state["people"]</code> remembers who has written, so the Monday schedule can quiz each of them.</li>
+</ul>
+
+<h2>Front door</h2>
+<p>One silicon, five teammates. Every message goes to Jev, a classifier model called from Python, which
+picks who should answer. When it isn't sure, the helper takes it. The full folder is
+<code>examples/jev/</code>.</p>
+<pre data-lang="silicon"><code>from jev.py import pick
+
+id   = "si:jev"
+apps = [dm]
+
+isi architect:
+    model = design
+    dna   = [prompts/team.md, "You handle design work: architecture, plans, weighing approaches, critique."]
+
+isi builder:
+    model = code
+    dna   = [prompts/team.md, "You build things and fix known bugs: features, refactors, scripts."]
+
+isi investigator:
+    model = research
+    dna   = [prompts/team.md, "You work out why things happen: unexplained behavior, logs, data, research."]
+
+isi writer:
+    model = research
+    dna   = [prompts/team.md, "You draft and edit text: docs, emails, posts."]
+
+isi helper:
+    model = fast
+    dna   = [prompts/team.md, "You take everything else: quick questions, lookups, status checks, small chores."]
+
+team = {"architect": isi.architect, "builder": isi.builder, "investigator": isi.investigator,
+        "writer": isi.writer, "helper": isi.helper}
+
+on ting.dm.new:
+    send(team[pick(ting.message)], ting, session=ting.conversation)
+</code></pre>
+<ul>
+<li><code>pick()</code> in <code>jev.py</code> asks the classifier and returns a teammate's name, or <code>"helper"</code> when
+it's unsure or can't be reached.</li>
+<li>Each teammate keeps one session per conversation, and answers the person in their DM itself.</li>
+</ul>
+
+<h2>Incident pager</h2>
+<p>Alerts are triaged. A sev 1 rings whoever is on call and opens an incident with a commander and a scribe.
+While it's open, DMs go to the commander, and only someone with trust 3 or more can resolve it.</p>
+<pre data-lang="silicon"><code>from oncall.py import oncall
+
+id   = "si:pager"
+apps = [hook, dm, ring, write]
+
+isi triage:
+    model = fast
+    dna   = [prompts/triage.md, prompts/services.md]
+
+isi commander:
+    model     = fast
+    dna       = [prompts/commander.md, prompts/runbooks.md, ! prompts/status.sh]
+    talks_to  = [scribe]
+    heartbeat = 5, "If an incident is open, check its status and post an update to the on-call carbon. Stay quiet if none is open."
+
+isi scribe:
+    model    = research
+    dna      = [prompts/scribe.md]
+    talks_to = [commander]
+
+on ting.hook.alert:
+    send(isi.triage, ting, session="alerts")
+
+on isi.triage.reply:
+    incident = f"inc-{reply.json.id}"
+    if reply.json.severity == 1:
+        state["open"] = incident
+        ring.call(oncall(), f"Sev 1: {reply.json.summary}")
+        send(isi.commander, reply.input, session=incident)
+        send(isi.scribe, f"Start the timeline for {incident}: {reply.json.summary}", session=incident)
+    elif reply.json.severity == 2:
+        send(isi.commander, reply.input, session=incident)
+
+on ting.dm.new:
+    incident = state["open"]
+    if not incident:
+        send(isi.triage, ting, session="alerts")
+    elif ting.command != "resolve":
+        send(isi.commander, ting, session=incident)
+    elif ting.by.trust >= 3:
+        send(isi.commander, f"{ting.by} resolved {incident}. Stand down.", session=incident)
+        send(isi.scribe, f"{ting.by} resolved {incident}. Write the postmortem.", session=incident)
+        del state["open"]
+    else:
+        send(isi.commander, f"{ting.by} tried to resolve {incident} but needs trust 3. Tell them.", session=incident)
+</code></pre>
+<pre data-lang="python"><code># oncall.py: the phone number of whoever is on call this week.
+import json
+from datetime import date
+
+def oncall():
+    rota = json.load(open("oncall.json"))      # ["+15550100", "+15550101", ...]
+    return rota[date.today().isocalendar().week % len(rota)]
+</code></pre>
+<ul>
+<li>The triage prompt asks for JSON (<code>id</code>, <code>severity</code>, <code>summary</code>), which the reply handler reads
+from <code>reply.json</code>.</li>
+<li><code>state["open"]</code> remembers the open incident across restarts, and each incident gets its own session.</li>
+<li><code>heartbeat = 5</code> wakes the commander every 5 minutes. A plain number means minutes.</li>
+</ul>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

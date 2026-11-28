@@ -10,8 +10,7 @@ install.sh
 README.md
 UNDERSTANDING.md
 docs/*.md
-docs/*.py
-docs/shell.html
+interpreter/
 
 ACCOUNTS.md
 .DS_Store
