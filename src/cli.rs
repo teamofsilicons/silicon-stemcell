@@ -22,7 +22,8 @@ use std::{
 #[command(
     name = "silicon",
     version,
-    about = "Silicon interpreter: connect a silicon.yaml and run its internal silicons",
+    about = "Silicon interpreter: connect a silicon.yaml or a .silicon file and run its internal silicons",
+    after_help = "For .silicon files:\n  silicon init NAME            make NAME/ with a starting silicon\n  silicon connect FILE.silicon sign in, pick a model, and run\n  silicon check FILE.silicon   find mistakes without running\n  silicon models FILE.silicon  the models it uses on this device\nDocs: https://docs.teamofsilicons.com",
     propagate_version = true
 )]
 struct SiliconCli {

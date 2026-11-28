@@ -1,0 +1,56 @@
+# pager: incident response. Sev 1 rings the on-call carbon and opens an incident with a commander and a scribe.
+
+from oncall.py import oncall
+
+id   = "si:pager"
+apps = [hook, dm, ring]
+
+isi triage:
+    model       = fast
+    dna         = [prompts/triage.md]
+    temperature = 0
+
+isi commander:
+    model    = [claude/opus/latest/high, gpt/astra/latest/high]
+    dna      = [prompts/commander.md]
+    talks_to = [scribe]
+
+isi scribe:
+    model    = economy
+    dna      = [prompts/scribe.md]
+    talks_to = [commander]
+
+on ting.hook.alert:
+    send(isi.triage, ting, session="alerts")
+
+on isi.triage.reply:
+    incident = f"inc-{reply.json.id}"
+    if reply.json.severity == 1:
+        state["open"] = incident
+        call = ring.call(oncall(), f"Sev 1: {reply.json.summary}")
+        if not call.ok:
+            log(f"could not ring on-call: {call.error}")
+        send(isi.commander, reply.input, session=incident)
+        send(isi.scribe, f"Start the timeline for {incident}: {reply.json.summary}", session=incident)
+    elif reply.json.severity == 2:
+        send(isi.commander, reply.input, session=incident)
+
+on isi.triage.failed:
+    ring.call(oncall(), f"Triage is down: {event.error}")
+
+on ting.dm.new:
+    incident = state["open"]
+    if not incident:
+        send(isi.triage, ting, session="alerts")
+    elif ting.command == "stop":
+        stop(isi.commander.session(incident))
+    elif ting.command == "urgent":
+        send(isi.commander, ting, session=incident, on_busy="interrupt")
+    elif ting.command != "resolve":
+        send(isi.commander, ting, session=incident)
+    elif ting.by.trust >= 3:
+        send(isi.commander, f"{ting.by} resolved {incident}. Stand down.", session=incident)
+        send(isi.scribe, f"{ting.by} resolved {incident}. Write the postmortem.", session=incident)
+        del state["open"]
+    else:
+        send(isi.commander, f"{ting.by} tried to resolve {incident} but needs trust 3. Tell them.", session=incident)

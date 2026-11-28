@@ -1,0 +1,609 @@
+"""Runs the test silicons and small inline ones against a fake omni. python3 -m unittest discover tests"""
+import datetime, json, os, sys, tempfile, textwrap, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from silicon.lang import SiliconError, parse
+from silicon.omni import FakeOmni, OmniError
+from silicon.runtime import Silicon, cron_match, find_json
+
+
+def dm(by, message, **more):
+    return {"type": "dm.msg.received", "data": {"from": by, "message": message, **more}}
+
+
+class Case(unittest.TestCase):
+    def load(self, name, reply=None, state=None, clock=None):
+        path = name if os.sep in name else os.path.join(ROOT, "silicons", name, name + ".silicon")
+        self.omni = FakeOmni(reply)
+        self.dir = state or tempfile.mkdtemp(prefix="silicon-")
+        kw = {"clock": clock} if clock else {}
+        rt = Silicon(path, omni=self.omni, state_dir=self.dir, **kw)
+        rt.app_fakes = {a: (lambda action, *x, **k: {"ok": True}) for a in rt.all_apps()}
+        return rt
+
+    def inline(self, source, files=None, **kw):
+        folder = tempfile.mkdtemp(prefix="silicon-src-")
+        for name, body in (files or {}).items():
+            os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(textwrap.dedent(body))
+        with open(os.path.join(folder, "t.silicon"), "w") as f:
+            f.write(textwrap.dedent(source))
+        return self.load(os.path.join(folder, "t.silicon"), **kw)
+
+    def errors(self, rt):
+        return [m for level, _, _, m in rt.check() if level == "error"]
+
+    def prompts(self, title=None):
+        return [(c[1], c[2]) for c in self.omni.calls if c[0] == "prompt" and (title is None or c[1] == title)]
+
+
+class Language(Case):
+    def test_parse_errors_name_the_line(self):
+        for source, line, word in [("id = \"si:x\"\nisi a:\nmodel = fast\n", 2, "indented"),
+                                   ("id = \"si:x\"\napps = [dm,\n", 2, "never closed"),
+                                   ("on tng.dm.new:\n    pass\n", 1, "unknown event"),
+                                   ("x = 5parsecs\n", 1, "unknown unit"),
+                                   ("on ting.dm.new:\n    send(isi.a ting)\n", 2, "expected")]:
+            with self.assertRaises(SiliconError) as c:
+                parse(source, "f.silicon")
+            self.assertEqual(c.exception.line, line, source)
+            self.assertIn(word, str(c.exception))
+
+    def test_the_small_language(self):
+        rt = self.inline('''
+            id = "si:t"
+            apps = [dm]
+            isi a:
+                model = fast
+            def double(n, times=2):
+                return n * times
+            def pair():
+                return "x", 7
+            on ting.dm.new:
+                total = 0
+                for i in range(10):
+                    if i == 2:
+                        continue
+                    if i == 5:
+                        break
+                    total += i
+                name, n = pair()
+                box = {"k": [1, 2]}
+                box["k"] += [3]
+                state["out"] = {"total": total, "double": double(4), "named": double(4, times=3), "name": name,
+                                "n": n, "half": n / 2, "minus": 10-3, "box": box["k"], "last": box["k"][-1],
+                                "missing": f"{ting.data.nope.deeper}", "empty_is_falsy": not ting.data.nope,
+                                "trust": ting.by.trust >= 1, "in": "ell" in ting.message,
+                                "text": f"{ting.by}: {box['k'][0]}", "or": state["never"] or "fallback",
+                                "len": len(state["never"])}
+                del state["gone"]
+        ''')
+        self.assertEqual(self.errors(rt), [])
+        rt.state["gone"] = 1
+        rt.feed([dm("c:ana", "hello")])
+        rt.drain()
+        self.assertEqual(rt.state["out"], {
+            "total": 0 + 1 + 3 + 4, "double": 8, "named": 12, "name": "x", "n": 7, "half": 3.5, "minus": 7,
+            "box": [1, 2, 3], "last": 3, "missing": "", "empty_is_falsy": True, "trust": False, "in": True,
+            "text": "c:ana: 1", "or": "fallback", "len": 0})
+        self.assertNotIn("gone", rt.state)
+
+    def test_no_python_methods(self):
+        rt = self.inline('''
+            id = "si:t"
+            apps = [dm]
+            isi a:
+                model = fast
+            on ting.dm.new:
+                state["x"] = ting.message.upper()
+            on failed:
+                state["why"] = event.error
+        ''')
+        rt.feed([dm("c:ana", "hello")])
+        rt.drain()
+        self.assertIn("not a function", rt.state["why"])
+
+    def test_json_and_cron(self):
+        self.assertEqual(find_json('Sure:\n```json\n{"a": 1}\n```'), {"a": 1})
+        self.assertEqual(find_json('here {"a": [1, 2]} ok'), {"a": [1, 2]})
+        self.assertEqual(find_json("no json"), {})
+        monday = datetime.datetime(2026, 11, 30, 10, 0)
+        self.assertTrue(cron_match("0 10 * * 1", monday))
+        self.assertFalse(cron_match("0 10 * * 1", monday + datetime.timedelta(days=1)))
+        self.assertTrue(cron_match("*/15 9-17 * * 1-5", monday.replace(hour=9, minute=45)))
+        self.assertFalse(cron_match("*/15 9-17 * * 1-5", monday.replace(hour=9, minute=40)))
+        self.assertTrue(cron_match("0 0 * * 7", datetime.datetime(2026, 11, 29, 0, 0)))    # Sunday as 7
+
+
+class Checker(Case):
+    def test_mistakes_are_found(self):
+        cases = {
+            "talks_to names 'trackr'": 'isi a:\n    model = fast\n    talks_to = [trackr]\nisi tracker:\n    model = fast\n',
+            "Did you mean 'tracker'": 'isi a:\n    model = fast\n    talks_to = [trackr]\nisi tracker:\n    model = fast\n',
+            "has no model": 'isi a:\n    dna = []\n',
+            "unknown name 'mesage'": 'isi a:\n    model = fast\non ting.dm.new:\n    send(isi.a, mesage)\n',
+            "there is no isi 'b'": 'isi a:\n    model = fast\non ting.dm.new:\n    send(isi.b, ting)\n',
+            "on isi.b.reply: there is no isi": 'isi a:\n    model = fast\non isi.b.reply:\n    pass\n',
+            "dna file 'prompts/none.md' not found": 'isi a:\n    model = fast\n    dna = [prompts/none.md]\n',
+            "isn't in models:": 'models:\n    smart = claude/opus\nisi a:\n    model = fast\n',
+            "not both": 'isi a:\n    model = fast\non tings:\n    pass\non ting.dm.new:\n    pass\n',
+            "five fields": 'isi a:\n    model = fast\non schedule("0 10 * *"):\n    pass\n',
+            "reads as a path": 'isi a:\n    model = fast\non ting.dm.new:\n    n = 4\n    state["x"] = n/k\n',
+        }
+        for expect, body in cases.items():
+            rt = self.inline('id = "si:t"\napps = [dm]\n' + body)
+            self.assertTrue(any(expect in e for e in self.errors(rt)), f"{expect!r} not in {self.errors(rt)}")
+        warned = self.inline('id = "si:t"\napps = [dm]\nisi a:\n    model = genral\n    modle = fast\n')
+        notes = [m for level, _, _, m in warned.check() if level == "warning"]
+        self.assertTrue(any("'genral' is not an omni category" in n for n in notes))
+        self.assertTrue(any("'modle' is not an isi setting. Did you mean 'model'" in n for n in notes))
+
+    def test_load_errors(self):
+        for expect, body, files in [
+            ("needs 'topic'", "from pack import r\nid = \"si:t\"\nisi r\n", {"pack.silicon": "isi r(topic):\n    model = fast\n"}),
+            ("no parameter 'topc'", "from pack import r\nid = \"si:t\"\nisi r(topc = 1)\n",
+             {"pack.silicon": "isi r(topic = 2):\n    model = fast\n"}),
+            ("is private", "from pack import _x\n", {"pack.silicon": "_x = 1\n"}),
+            ("has no 'y'", "from pack import y\n", {"pack.silicon": "x = 1\n"}),
+            ("imported from both", "from a import x\nfrom b import x\n", {"a.silicon": "x = 1\n", "b.silicon": "x = 2\n"}),
+            ("can't find 'nope'", "from nope import x\n", {}),
+            ("two isis called 'a'", "id = \"si:t\"\nisi a:\n    model = fast\nisi a:\n    model = fast\n", {}),
+            ("isn't downloaded", "from i:researcher import researcher\n", {}),
+        ]:
+            with self.assertRaises(SiliconError) as c:
+                self.inline(body, files)
+            self.assertIn(expect, str(c.exception))
+
+    def test_examples_all_load(self):
+        examples = os.path.join(os.path.dirname(ROOT), "examples")
+        if not os.path.isdir(examples):
+            self.skipTest("the examples folder is not next to the interpreter")
+        seen = 0
+        for folder, _, names in os.walk(examples):
+            for name in names:
+                if name.endswith(".silicon"):
+                    rt = Silicon(os.path.join(folder, name), dry=True)
+                    bad = [m for level, _, _, m in rt.check() if level == "error" and "dna file" not in m]
+                    self.assertEqual(bad, [], name)
+                    seen += 1
+        self.assertGreater(seen, 20)
+
+
+class Helper(Case):
+    def test_one_session_per_sender(self):
+        rt = self.load("helper")
+        self.assertEqual(self.errors(rt), [])
+        rt.feed([dm("c:ana", "hi"), dm("si:cat", "meow")])
+        rt.feed([dm("c:ana", "again")])
+        rt.drain()
+        self.assertEqual([c[1] for c in self.omni.calls if c[0] == "new"], ["helper:c:ana", "helper:si:cat"])
+        self.assertEqual(len(self.prompts("helper:c:ana")), 2)
+        s = self.omni.sessions["fake-1"]
+        self.assertEqual(s["models"], ["claude/sonnet/latest/medium", "gpt/sol", "gemini/hydrogen"])
+        self.assertIn("You are a helpful assistant", s["system_prompt"])
+        self.assertIn(datetime.date.today().strftime("%A"), s["system_prompt"])       # the ! date line ran
+        self.assertIn('You are the isi "helper" of the silicon si:helper', s["system_prompt"])
+        self.assertIn("[dm.msg.received] from c:ana\nhi", self.prompts("helper:c:ana")[0][1])
+
+    def test_heartbeat_goes_to_the_latest_session(self):
+        now = [1000.0]
+        rt = self.load("helper", clock=lambda: now[0])
+        t0 = datetime.datetime(2026, 11, 30, 9, 0)
+        rt.tick(t0)
+        rt.tick(t0 + datetime.timedelta(minutes=31))
+        rt.drain()
+        self.assertEqual(self.prompts()[-1][0], "helper:heartbeat")
+        rt.feed([dm("c:ana", "hi")])
+        rt.drain()
+        now[0] += 5
+        rt.feed([dm("c:bo", "yo")])
+        rt.drain()
+        rt.tick(t0 + datetime.timedelta(minutes=62))
+        rt.drain()
+        self.assertEqual(self.prompts()[-1], ("helper:c:bo", "Anything you promised someone and haven't done? If not, stay quiet."))
+
+
+class Tutor(Case):
+    def test_people_are_kept_apart_and_state_survives(self):
+        rt = self.load("tutor")
+        self.assertEqual(self.errors(rt), [])
+        rt.feed([dm("c:ana", "teach me fractions"), dm("c:dev", "teach me chess"), dm("c:ana", "/quiz me")])
+        rt.drain()
+        self.assertEqual(sorted(c[1] for c in self.omni.calls if c[0] == "new"),
+                         ["quizmaster:c:ana:quiz", "tutor:c:ana:lessons", "tutor:c:dev:lessons"])
+        self.assertEqual(rt.state["people"], ["c:ana", "c:dev"])
+        self.assertEqual(rt.state["c:ana:messages"], 2)
+        self.assertEqual(self.omni.sessions["fake-1"]["models"], ["claude/opus/latest/high", "gpt/astra/latest/high"])
+        again = self.load("tutor", state=self.dir)                 # a restart
+        self.assertEqual(again.state["people"], ["c:ana", "c:dev"])
+        self.assertIn("tutor:c:ana:lessons", again.sessions)
+
+    def test_monday_quiz(self):
+        rt = self.load("tutor")
+        rt.feed([dm("c:ana", "hi"), dm("c:dev", "hi")])
+        rt.drain()
+        rt.tick(datetime.datetime(2026, 12, 1, 10, 0))             # a Tuesday
+        rt.drain()
+        self.assertEqual(self.prompts("quizmaster:c:ana:quiz"), [])
+        monday = datetime.datetime(2026, 11, 30, 10, 0)
+        rt.tick(monday)
+        rt.tick(monday + datetime.timedelta(seconds=20))           # same minute: runs once
+        rt.drain()
+        self.assertEqual(self.prompts("quizmaster:c:dev:quiz"),
+                         [("quizmaster:c:dev:quiz", "Quiz c:dev on what memories/people/c:dev.md says they learned this week.")])
+        self.assertEqual(len(self.prompts("quizmaster:c:ana:quiz")), 1)
+
+    def test_new_session_nudge_needs_both_time_and_messages(self):
+        now = [0.0]
+        rt = self.load("tutor", clock=lambda: now[0])
+        for i in range(4):
+            rt.feed([dm("c:ana", f"lesson {i}")])
+            rt.drain()
+        self.assertEqual(len(self.prompts("tutor:c:ana:lessons")), 4)          # enough messages, not enough time
+        now[0] = 25 * 3600
+        rt.feed([dm("c:ana", "next day")])
+        rt.drain()
+        sent = [t for _, t in self.prompts("tutor:c:ana:lessons")]
+        self.assertEqual(len(sent), 6)
+        self.assertIn("First save what this person learned", sent[-1])
+        rt.feed([dm("c:ana", "more")])
+        rt.drain()
+        self.assertEqual(len(self.prompts("tutor:c:ana:lessons")), 7)          # nudged once only
+
+    def test_reminders_route_by_sender(self):
+        rt = self.load("tutor")
+        rt.feed([{"type": "remind.due", "data": {"by": "c:ana", "message": "practice"}}])
+        rt.drain()
+        self.assertEqual(self.prompts()[0][0], "tutor:c:ana:lessons")
+
+
+class Scout(Case):
+    def reply(self, fail=None):
+        def answer(session, text):
+            if session["isi"] == "planner":
+                return json.dumps({"questions": ["q one", "q two", "q three"]})
+            if session["isi"] == "researcher":
+                if fail and fail in text:
+                    raise OmniError("every model failed")
+                return f"answer to {text}"
+            return "report"
+        return answer
+
+    def test_a_category_can_be_set_per_device(self):                              # no models: block in scout
+        import contextlib, io
+        from silicon.__main__ import main
+        path = os.path.join(ROOT, "silicons", "scout", "scout.silicon")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["models", path, "set", "fast", "me/haiku"]), 0)
+            self.assertEqual(Silicon(path, dry=True).resolve_models(["fast"]), ["me/haiku"])
+            main(["models", path, "reset", "fast"])
+
+    def test_fan_out_and_in(self):
+        rt = self.load("scout", self.reply())
+        self.assertEqual(self.errors(rt), [])
+        rt.feed([dm("c:ana", "why is the sky blue")])
+        rt.drain()
+        self.assertEqual([c[1] for c in self.omni.calls if c[0] == "new"],
+                         ["planner:c:ana", "researcher:c:ana/0", "researcher:c:ana/1", "researcher:c:ana/2", "writer:c:ana"])
+        body = self.prompts("writer:c:ana")[0][1]
+        self.assertTrue(body.startswith("Question: [dm.msg.received] from c:ana\nwhy is the sky blue"))
+        self.assertTrue(body.endswith("answer to q one\nanswer to q two\nanswer to q three"))
+        self.assertEqual(rt.state, {})                                           # the job cleaned up after itself
+        self.assertEqual(self.omni.sessions["fake-5"]["models"], ["claude/opus/latest/high", "gemini/neon/latest/high"])
+
+    def test_a_failed_researcher_does_not_hang_the_job(self):
+        rt = self.load("scout", self.reply(fail="q two"))
+        rt.feed([dm("c:ana", "why")])
+        rt.drain()
+        body = self.prompts("writer:c:ana")[0][1]
+        self.assertIn("(one part could not be researched)", body)
+        self.assertIn("answer to q three", body)
+        self.assertTrue(any("a researcher failed on c:ana/1: every model failed" in line for _, line in rt.trace))
+
+    def test_no_sub_questions(self):
+        rt = self.load("scout", lambda s, t: "I can't split that" if s["isi"] == "planner" else "ok")
+        rt.feed([dm("c:ana", "hi")])
+        rt.drain()
+        self.assertTrue(self.prompts("writer:c:ana")[0][1].startswith("Answer this directly:"))
+
+
+class Pager(Case):
+    def triage(self, severity):
+        return lambda s, t: json.dumps({"id": 42, "severity": severity, "summary": "db down"}) if s["isi"] == "triage" else None
+
+    def alert(self):
+        return {"type": "hook.alert", "data": {"message": "db latency 9s", "service": "db"}}
+
+    def test_sev1_rings_and_opens_an_incident(self):
+        rt = self.load("pager", self.triage(1))
+        self.assertEqual(self.errors(rt), [])
+        rt.feed([self.alert()])
+        rt.drain()
+        app, action, args, _ = rt.app_calls[0]
+        self.assertEqual((app, action, args[1]), ("ring", "call", "Sev 1: db down"))
+        self.assertRegex(args[0], r"^\+1555000[123]$")                          # came from oncall.py
+        self.assertEqual(rt.state["open"], "inc-42")
+        self.assertEqual({c[1] for c in self.omni.calls if c[0] == "new"}, {"triage:alerts", "commander:inc-42", "scribe:inc-42"})
+        self.assertEqual(self.omni.sessions["fake-1"]["system_prompt"].count("Rate the alert"), 1)
+
+    def test_only_trust_3_resolves(self):
+        rt = self.load("pager", self.triage(1))
+        rt.feed([self.alert()])
+        rt.drain()
+        self.omni.reply = lambda s, t: "ok"
+        for sid in list(self.omni.running):
+            self.omni.finish(sid, "ok")
+        rt.drain()
+        rt.feed([dm("c:bo", "/resolve", trust=1)])
+        rt.drain()
+        self.assertEqual(rt.state["open"], "inc-42")
+        self.assertIn("needs trust 3", self.prompts("commander:inc-42")[-1][1])
+        rt.feed([dm("c:lead", "/resolve", trust=3)])
+        rt.drain()
+        self.assertNotIn("open", rt.state)
+        self.assertIn("Write the postmortem", self.prompts("scribe:inc-42")[-1][1])
+        rt.feed([dm("c:bo", "is it over?")])                                    # no incident: back to triage
+        rt.drain()
+        self.assertEqual(self.prompts()[-1][0], "triage:alerts")
+
+    def test_queue_interrupt_and_stop_while_busy(self):
+        rt = self.load("pager", self.triage(1))
+        rt.feed([self.alert()])
+        rt.drain()                                                               # the commander's run is still going
+        rt.feed([dm("c:bo", "any update?")])
+        rt.drain()
+        self.assertEqual(len(self.prompts("commander:inc-42")), 1)              # queued, not sent
+        rt.feed([dm("c:bo", "/urgent it is spreading")])
+        rt.drain()
+        self.assertIn(("cancel", "commander:inc-42"), self.omni.calls)
+        sent = [t for _, t in self.prompts("commander:inc-42")]
+        self.assertIn("/urgent it is spreading", sent[1])                        # the interrupt jumped the queue
+        self.assertEqual(len(sent), 2)
+        rt.feed([dm("c:bo", "/stop")])
+        rt.drain()
+        self.assertEqual(self.omni.calls.count(("cancel", "commander:inc-42")), 2)
+        self.assertEqual(len(self.prompts("commander:inc-42")), 2)              # stop drops what was queued
+
+    def test_triage_failure_rings(self):
+        def down(s, t):
+            raise OmniError("no model in the list could run")
+        rt = self.load("pager", down)
+        rt.feed([self.alert()])
+        rt.drain()
+        self.assertEqual(rt.app_calls[0][2][1], "Triage is down: no model in the list could run")
+
+    def test_sev2_and_app_errors_are_values(self):
+        rt = self.load("pager", self.triage(2))
+        rt.feed([self.alert()])
+        rt.drain()
+        self.assertEqual(rt.app_calls, [])
+        self.assertNotIn("open", rt.state)
+        rt = self.load("pager", self.triage(1))
+        rt.app_fakes["ring"] = lambda action, *a, **k: {"ok": False, "error": "no answer"}
+        rt.feed([self.alert()])
+        rt.drain()
+        self.assertTrue(any("could not ring on-call: no answer" in line for _, line in rt.trace))
+
+
+class Desk(Case):
+    def test_isis_from_a_package_take_parameters(self):
+        rt = self.load("desk")
+        self.assertEqual(self.errors(rt), [])
+        self.assertEqual(sorted(rt.isis), ["billing", "front", "human", "product"])
+        self.assertEqual(rt.isis["billing"]["model"], ["cheap"])
+        self.assertEqual(rt.isis["product"]["model"], ["smart"])
+        self.assertEqual(rt.isis["billing"]["talks_to"], ["front"])
+        prompt = rt.dna(rt.isis["product"])
+        self.assertIn("Answer only about your topic", prompt)                    # read from the package's own folder
+        self.assertIn("Your topic: how the product works.", prompt)
+        self.assertIn("Welcome to the desk.\nSay what you need.", rt.dna(rt.isis["front"]))
+        self.assertEqual(rt.app_settings["inbox"], {"queue": "support"})
+        self.assertEqual(rt.main.env["log_everything"], True)                    # the top-level if read a ! command
+        self.assertNotIn("_note", rt.main.env)                                   # import * leaves private names behind
+
+    def test_escalate_or_front(self):
+        rt = self.load("desk")
+        rt.feed([dm("c:ana", "how do I export?"), dm("c:bo", "I want a refund"), dm("c:vip", "hello", trust=3)])
+        rt.drain()
+        self.assertEqual([p[0] for p in self.prompts()], ["front:c:ana", "human:c:bo", "human:c:vip"])
+        self.assertTrue(self.prompts("human:c:bo")[0][1].startswith("This person may be upset or important."))
+        self.assertTrue(any(line == "c:ana: how do I export?" for kind, line in rt.trace if kind == "log"))
+
+    def test_models_block_overrides_and_one_run_model(self):
+        rt = self.load("desk")
+        rt.feed([dm("c:ana", "hi")])
+        rt.drain()
+        self.assertEqual(self.omni.sessions["fake-1"]["models"], ["economy", "open-weight"])
+        rt.feed([dm("c:ana", "/think hard about this")])
+        rt.feed([dm("c:ana", "thanks")])
+        rt.drain()
+        switches = [c[2] for c in self.omni.calls if c[0] == "models"]
+        self.assertEqual(switches, [["claude/opus/latest/high", "gpt/astra/latest/high", "gemini/neon/latest/high"],
+                                    ["economy", "open-weight"]])                 # one run on smart, then back
+        with open(os.path.join(self.dir, "models.json"), "w") as f:              # what `silicon models set` writes
+            json.dump({"cheap": ["work-claude/claude-haiku-5-5", "home-claude/claude-haiku-5-5"]}, f)
+        mine = self.load("desk", state=self.dir)
+        mine.feed([dm("c:new", "hi")])
+        mine.drain()
+        self.assertEqual(list(self.omni.sessions.values())[-1]["models"],
+                         ["work-claude/claude-haiku-5-5", "home-claude/claude-haiku-5-5"])
+
+    def test_restart_fork_and_history(self):
+        rt = self.load("desk", lambda s, t: "the answer is 4")
+        rt.feed([dm("c:ana", "what is 2+2")])
+        rt.drain()
+        self.assertIn("front: the answer is 4", rt.history("front:c:ana"))
+        rt.feed([dm("c:ana", "/branch")])
+        rt.drain()
+        self.assertIn("front:c:ana:branch", rt.sessions)
+        self.assertNotEqual(rt.sessions["front:c:ana:branch"]["omni"], rt.sessions["front:c:ana"]["omni"])
+        self.assertEqual(self.prompts("front:c:ana:branch")[0][1], "Try a different answer to the last question.")
+        rt.feed([dm("c:ana", "/handoff")])
+        rt.drain()
+        self.assertIn("Summarise this conversation in three lines:\nuser: [dm.msg.received] from c:ana\nwhat is 2+2",
+                      self.prompts("human:c:ana")[0][1])
+        old = rt.sessions["front:c:ana"]["omni"]
+        rt.feed([dm("c:ana", "/reset")])
+        rt.feed([dm("c:ana", "fresh start")])
+        rt.drain()
+        self.assertNotEqual(rt.sessions["front:c:ana"]["omni"], old)
+        self.assertNotIn("what is 2+2", rt.history("front:c:ana"))
+        self.assertTrue(any(".archived-" in n for n in os.listdir(os.path.join(self.dir, "history"))))
+
+    def test_talks_to_is_enforced(self):
+        rt = self.load("desk")
+        self.assertTrue(rt.tell("front", "billing", "what is the refund window?").ok)
+        rt.drain()
+        self.assertEqual(self.prompts("billing:main"), [("billing:main", "From front: what is the refund window?")])
+        no = rt.tell("billing", "human", "hi")
+        self.assertFalse(no.ok)
+        self.assertIn("billing can't message human. Its talks_to allows: front", no.error)
+        self.assertIn('silicon tell front <isi> "<message>"', rt.dna(rt.isis["front"]))
+
+    def test_every_timer(self):
+        rt = self.load("desk")
+        t0 = datetime.datetime(2026, 11, 30, 9, 0)
+        for minutes in (0, 29, 31, 45, 61):
+            rt.tick(t0 + datetime.timedelta(minutes=minutes))
+            rt.drain()
+        self.assertEqual(rt.state["sweeps"], 2)
+
+
+class Classic(Case):
+    def test_on_tings_and_group(self):
+        if not os.path.isdir(os.path.join(os.path.dirname(ROOT), "examples")):
+            self.skipTest("the examples folder is not next to the interpreter")
+        with open(os.path.join(os.path.dirname(ROOT), "examples", "classic.silicon")) as f:
+            rt = self.inline(f.read().replace("! prompts/members.sh", "! echo members"))    # the example ships no prompts
+        rt.feed([dm("c:ana", "hello", to="si:classic"),
+                 dm("c:ana", "do the task", to="worker:job1@si:classic"),
+                 dm("c:bo", "and this", to="worker:job1@si:classic"),
+                 {"type": "dm.msg.sent", "data": {"from": "worker:job1@si:classic", "to": "c:ana", "message": "done"}},
+                 {"type": "dm.msg.sent", "data": {"from": "intuit@si:classic", "to": "c:ana", "message": "ok"}}])
+        rt.drain()
+        self.assertEqual(self.prompts("worker:job1")[0][1].count("[dm.msg.received]"), 2)   # both tings, one message
+        intuit = self.prompts("intuit:main")[0][1]
+        self.assertIn("hello", intuit)
+        self.assertIn("Receipt: worker sent a message to c:ana", intuit)
+        self.assertIn("Queued for worker:job1", intuit)
+        self.assertNotIn("\nok", intuit)                                         # intuit's own receipt is skipped
+
+
+class Python(Case):
+    def test_python_functions_get_the_built_ins(self):
+        rt = self.inline('''
+            from tools.py import shout, remember, boom
+            id = "si:t"
+            apps = [dm]
+            isi a:
+                model = fast
+            on ting.dm.new:
+                if ting.command == "boom":
+                    boom()
+                remember(ting)
+                send(isi.a, shout(ting.message))
+            on failed:
+                state["failed"] = event.error
+        ''', {"tools.py": '''
+            from silicon import send, state, log
+
+            def shout(text):
+                return text.upper() + "!"
+
+            def remember(ting):
+                state["last"] = {"by": str(ting.by), "words": len(ting.message.split())}
+                log("remembered")
+
+            def boom():
+                raise ValueError("kaboom")
+
+            def _private():
+                pass
+        '''})
+        self.assertEqual(self.errors(rt), [])
+        rt.feed([dm("c:ana", "hello there")])
+        rt.drain()
+        self.assertEqual(self.prompts(), [("a:c:ana", "HELLO THERE!")])
+        self.assertEqual(rt.state["last"], {"by": "c:ana", "words": 2})
+        rt.feed([dm("c:ana", "/boom")])
+        rt.drain()
+        self.assertIn("ValueError: kaboom", rt.state["failed"])
+
+    def test_note_reaches_a_running_turn(self):
+        rt = self.inline('''
+            id = "si:t"
+            apps = [dm]
+            isi a:
+                model = fast
+            on ting.dm.new:
+                send(isi.a, ting.message, session="s", on_busy="note")
+        ''', reply=lambda s, t: None)
+        rt.feed([dm("c:ana", "one"), dm("c:ana", "two")])
+        rt.drain()
+        self.assertIn(("inject", "a:s", "two"), self.omni.calls)
+        self.assertEqual(len(self.prompts()), 1)
+
+
+class DmInbox(unittest.TestCase):
+    def test_only_other_peoples_new_messages_become_tings(self):
+        from silicon.apps import dm_ting
+        line = {"type": "message", "event_id": "e1", "conversation_id": "c:ada::si:test", "message_id": "00a",
+                "message": {"sender": {"id": "c:ada", "uuid": "u-ada"}, "message": "hi"}}
+        self.assertEqual(dm_ting(line, "u-me")["data"],
+                         {"from": "c:ada", "message": "hi", "conversation_id": "c:ada::si:test", "message_id": "00a"})
+        self.assertIsNone(dm_ting(line, "u-ada"))                                 # our own message: never answer it
+        self.assertIsNone(dm_ting({**line, "type": "message_status"}, "u-me"))
+        self.assertIsNone(dm_ting({**line, "message": {**line["message"], "deleted_at": "x"}}, "u-me"))
+
+
+class Boilerplate(Case):
+    def start(self):
+        import contextlib, io
+        from silicon.__main__ import main
+        here = os.getcwd()
+        os.chdir(tempfile.mkdtemp(prefix="silicon-init-"))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["init", "bot"]), 0)
+            return self.load(os.path.join(os.getcwd(), "bot", "bot.silicon"))
+        finally:
+            os.chdir(here)
+
+    def test_init_makes_a_silicon_that_checks_clean(self):
+        self.assertEqual(self.start().check(), [])
+
+    def test_model_command_switches_one_chat(self):
+        rt = self.start()
+        chat = {"conversation_id": "c:ana::si:bot"}
+        rt.feed([dm("c:ana", "hi", **chat), dm("c:ana", "/model opus", **chat), dm("c:ana", "again", **chat),
+                 dm("c:bo", "hi", conversation_id="g:team", files=["https://x/a.pdf"])])
+        rt.drain()
+        runs = [c[2] for c in self.omni.calls if c[0] == "models"]
+        self.assertIn(["claude/opus"], runs)
+        self.assertEqual(rt.state["c:ana::si:bot:model"], "opus")
+        self.assertIn("switched the chat", self.prompts("helper:c:ana::si:bot")[1][1])
+        self.assertIn("https://x/a.pdf", self.prompts("helper:g:team")[0][1])          # a group has its own session
+
+    def test_a_mistyped_model_goes_to_the_isi_with_the_names(self):
+        rt = self.start()
+        rt.feed([dm("c:ana", "/model sonet", conversation_id="c:ana::si:bot")])
+        rt.drain()
+        said = self.prompts("helper:c:ana::si:bot")[0][1]
+        self.assertIn("sonet", said)
+        self.assertIn("sonnet", said)
+        self.assertNotIn("c:ana::si:bot:model", rt.state)
+
+    def test_only_models_omni_can_run_are_offered(self):
+        rt = self.start()
+        rt.resolver = lambda sel: "work/" + sel.split("/")[1] if sel in ("claude/opus", "claude/sonnet") else ""
+        self.assertEqual(rt.resolve_models(["opus"]), ["claude/opus"])            # omni gets what the file says
+        self.assertEqual(rt.usable_models(), ["opus", "sonnet"])                   # no account has fable or neon
+        self.assertFalse(rt.send("helper", "hi", model="neon").ok)
+        self.assertIn("Not available here: fable, neon", rt.dna(rt.isis["helper"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

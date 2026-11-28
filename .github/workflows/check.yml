@@ -32,8 +32,14 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
       - name: Check installer and packaging syntax
         run: |
-          sh -n install.sh
+          sh -n install.sh interpreter/build.sh
           python3 -m py_compile scripts/package-apps.py
+      - name: Check the .silicon interpreter
+        run: |
+          cd interpreter
+          python3 -m unittest discover -s tests
+          sh build.sh "$RUNNER_TEMP/silicon-interpreter"
+          cd "$RUNNER_TEMP" && python3 silicon-interpreter init smoke && python3 silicon-interpreter check smoke/smoke.silicon
       - name: Check standalone Windows launcher source
         run: |
           cargo fmt --manifest-path windows/launcher/Cargo.toml --all -- --check

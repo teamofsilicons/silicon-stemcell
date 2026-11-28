@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Events · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Learn</p>
+<h1>Events</h1>
+<p class="lead">Handlers decide what happens when something happens. Every one is written
+<code>on &lt;event&gt;:</code>, and the first word says where the event comes from.</p>
+
+<table>
+<thead><tr><th>Starts with</th><th>Comes from</th><th>Inside, use</th></tr></thead>
+<tbody>
+<tr><td><code>ting.</code></td><td>an app: <code>on ting.dm.new:</code></td><td><code>ting</code></td></tr>
+<tr><td><code>isi.</code></td><td>one of your isis: <code>on isi.analyst.reply:</code></td><td><code>reply</code></td></tr>
+<tr><td>a plain word</td><td>the silicon itself: <code>on stop:</code>, <code>on failed:</code>, <code>on every 10m:</code></td><td><code>event</code></td></tr>
+</tbody>
+</table>
+
+<h2>App events</h2>
+<p>Apps send tings: <code>ting.&lt;app&gt;.&lt;event&gt;</code>. <code>on ting.hevy:</code> matches every event from
+<code>hevy</code>, and <code>on ting.unknown:</code> catches anything no other handler took.</p>
+<pre data-lang="silicon"><code>on ting.dm.new:
+    send(isi.helper, ting)
+
+on ting.github.pull_request:
+    send(isi.reviewer, ting, session=f"pr-{ting.data.number}")
+
+on ting.unknown:
+    pass
+</code></pre>
+<p>Every ting has the same fields, whichever app sent it:</p>
+<table>
+<thead><tr><th>Field</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>ting.message</code></td><td>The message text.</td></tr>
+<tr><td><code>ting.by</code></td><td>Who sent it. <code>ting.by.trust</code> is their trust in this silicon.</td></tr>
+<tr><td><code>ting.command</code></td><td>For <code>/quiz me</code>, <code>"quiz"</code>. Otherwise empty.</td></tr>
+<tr><td><code>ting.conversation</code></td><td>The conversation it belongs to.</td></tr>
+<tr><td><code>ting.files</code></td><td>Images, audio, video or documents that came with it.</td></tr>
+<tr><td><code>ting.data</code></td><td>Everything the app sent, as it sent it: <code>ting.data.number</code>.</td></tr>
+<tr><td><code>f"{ting}"</code></td><td>The whole ting as readable text.</td></tr>
+</tbody>
+</table>
+
+<h2>Isi replies</h2>
+<p>When an isi finishes a run, <code>on isi.&lt;name&gt;.reply:</code> gets what it said. Here a small local model
+answers what it can and hands hard questions to a bigger one:</p>
+<pre data-lang="silicon"><code>isi analyst:
+    model = ollama/acme-stats-3b
+    dna   = [prompts/analyst.md]      # asks it to answer in JSON, with "escalate" when it's hard
+
+isi expert:
+    model = [claude/opus/latest/high, claude/sonnet/latest/max]
+    dna   = [prompts/expert.md]
+
+on ting.dm.new:
+    send(isi.analyst, ting)
+
+on isi.analyst.reply:
+    if reply.json.escalate:
+        send(isi.expert, reply.json.question, session=reply.session)
+</code></pre>
+<p><code>reply.text</code> is the final answer, <code>reply.json</code> reads it as JSON, <code>reply.session</code> is
+the session, <code>reply.input</code> is the message that started the run, and <code>reply.files</code> are files it
+made.</p>
+
+<h2>Clock schedules</h2>
+<p>A heartbeat only wakes one isi. A schedule runs code, so it can do anything a handler can.</p>
+<pre data-lang="silicon"><code>on every 10m:
+    send(isi.watcher, "Check the deploy queue.", session="deploys")
+
+on schedule("0 9 * * 1-5"):            # 9:00 on weekdays, in the account's timezone
+    send(isi.writer, "Write today's digest from memories/notes.md.", session="digest")
+</code></pre>
+
+<h2>When something fails</h2>
+<p>Calls in your code return errors as values, so you handle them where they happen. <code>on failed:</code>
+catches the rest: an isi's run that failed on every model in its list or hit <code>max_calls</code>, a handler
+that broke partway, or a failed <code>setup</code>.</p>
+<pre data-lang="silicon"><code>on failed:
+    send(isi.helper, f"Tell c:ana that {event.what} failed: {event.error}", session="alerts")
+
+on isi.writer.failed:
+    send(isi.helper, f"The writer stopped in {event.session}: {event.error}. Tell the person.")
+</code></pre>
+<p>With no <code>on failed:</code> handler, failures are only logged.</p>
+
+<h2>The silicon itself</h2>
+<table>
+<thead><tr><th>Event</th><th>Runs when</th></tr></thead>
+<tbody>
+<tr><td><code>on stop:</code></td><td>The silicon is stopping. Good for tidying up: <code>! spotify pause</code>.</td></tr>
+<tr><td><code>on model_change:</code></td><td>An isi moved to another model. <code>event.isi</code>, <code>event.model</code>, <code>event.session</code>.</td></tr>
+<tr><td><code>on tings:</code></td><td>Instead of one handler per ting, get every ting from one wake-up as <code>tings</code>. A file uses one style or the other.</td></tr>
+</tbody>
+</table>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

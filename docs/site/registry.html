@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Imports and the registry · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Learn</p>
+<h1>Imports and the registry</h1>
+<p class="lead">Reuse isis, functions and genes from your own files, a folder, an app or the
+<a href="https://starter.teamofsilicons.com/">registry</a>, and publish your own the same way.</p>
+
+<h2>Importing</h2>
+<p>Imports go at the top of the file. Everything is used the same way wherever it came from.</p>
+<pre data-lang="silicon"><code>from routing import owner_for            # routing.silicon, next to this file
+from mood.py import score                # mood.py: Python
+from isis/scout import scout             # a folder you haven't published
+from i:researcher import researcher      # a published isi
+from f:escalate@3f2a91c import escalate  # a published function, pinned to one version
+from i:research-team import *            # everything a package shares
+
+id   = "si:desk"
+apps = [dm, ring]                        # ring's isis, genes and functions come with it
+
+isi scout                                # an imported isi exists once an isi line names it
+isi researcher(topic = "climate policy")
+
+isi helper:
+    model = fast
+    dna   = [prompts/helper.md, g:plain-english, ring.phone-manners]   # two genes
+</code></pre>
+<ul>
+<li><strong>Isis</strong> only join your silicon when an <code>isi</code> line names them. Importing just makes them available.</li>
+<li><code>import *</code> brings everything a package shares: its isis, functions and variables, but not names starting
+with <code>_</code>. If two imports bring the same name, the silicon won't start until you import that name by itself.</li>
+<li><strong>Genes</strong> are Markdown that goes in <code>dna</code>. They don't need an import.</li>
+<li><strong>From an app</strong>, everything is available as <code>ring.&lt;name&gt;</code> once the app is in <code>apps</code>.
+The full id works too, even without the app in <code>apps</code>: <code>g:ring.phone-manners</code>,
+<code>isi i:ring.caller</code>, <code>from f:ring.forward import forward</code>. An isi or function that uses the
+app's actions still needs the app.
+Nothing runs until you use it.</li>
+<li>Importing from a starter brings its isis, functions and variables, never its handlers or settings.</li>
+</ul>
+<div class="note"><p>Imported code runs with your silicon's full access: it can send, call apps and run commands.
+Import only what you'd install.</p></div>
+
+<h2>Ids</h2>
+<p>A published item's id is its kind, a colon and its name. Names use lowercase letters, numbers and
+hyphens, never dots. A dot means it belongs to an app, and only that app can publish under its name.</p>
+<table>
+<thead><tr><th>Kind</th><th>On its own</th><th>From an app</th></tr></thead>
+<tbody>
+<tr><td>Isi</td><td><code>i:researcher</code></td><td><code>i:ring.caller</code></td></tr>
+<tr><td>Function</td><td><code>f:escalate</code></td><td><code>f:ring.forward</code></td></tr>
+<tr><td>Gene</td><td><code>g:plain-english</code></td><td><code>g:ring.phone-manners</code></td></tr>
+<tr><td>Starter</td><td><code>s:classic</code></td><td><code>s:ring.receptionist</code></td></tr>
+</tbody>
+</table>
+<p>Without <code>@version</code>, an import follows the latest version. With it, it stays on that one:
+<code>i:researcher@3f2a91c</code>, <code>s:classic@2.1</code>.</p>
+
+<h2>Write an isi others can use</h2>
+<p>An isi lists the parameters others may set, like a function. Parameters without a default must be
+given. Everything else stays as you wrote it.</p>
+<pre data-lang="silicon"><code># researcher: digs into one question and answers with sources.
+#   topic        what to research
+#   depth        "quick" or "deep"
+
+isi researcher(topic, depth = "quick", sources_num = 3):
+    if depth == "deep":
+        model = research
+    else:
+        model = fast
+    dna = [prompts/researcher.md, f"Cite at least {sources_num} sources about {topic}."]
+</code></pre>
+<p>Using it, once or several times under different names:</p>
+<pre data-lang="silicon"><code>from i:researcher import researcher
+
+isi researcher(topic = "climate policy")
+isi health = researcher(topic = "public health", depth = "deep")
+</code></pre>
+<p>The comment lines under the first one are optional. The registry and error messages show them.</p>
+<p>One package can hold several isis. Import the ones you want by name, or all of them with
+<code>*</code>; each still joins your silicon only when an <code>isi</code> line names it.</p>
+<pre data-lang="silicon"><code># isi.silicon in i:research-team
+
+isi researcher(topic):
+    model = research
+    dna   = [prompts/researcher.md, f"Research {topic}. Cite your sources."]
+
+isi fact_checker:
+    model = fast
+    dna   = [prompts/fact-checker.md]
+</code></pre>
+<pre data-lang="silicon"><code>from i:research-team import *
+
+isi researcher(topic = "battery recycling")
+isi fact_checker
+</code></pre>
+
+<h2>Write a function others can use</h2>
+<p>A function package is <code>.silicon</code> functions, or a <code>.py</code> file. It can't name the isis of the
+silicon using it, so it takes them as parameters.</p>
+<pre data-lang="silicon"><code># escalate: sends upset or important messages to a person-facing isi.
+
+urgent_words = ["refund", "lawyer", "cancel", "down"]
+
+def escalate(ting, to, vip_trust=3):
+    if ting.by.trust &lt; vip_trust and not _mentions(ting.message, urgent_words):
+        return skip
+    return send(to, f"Handle this today:\n\n{ting}")
+
+def _mentions(text, words):              # starts with _, so it stays private
+    for word in words:
+        if word in text:
+            return True
+    return False
+</code></pre>
+<pre data-lang="silicon"><code>from f:escalate import escalate
+
+on ting.dm.new:
+    if escalate(ting, to=isi.desk) == skip:
+        send(isi.helper, ting)
+</code></pre>
+
+<h2>Publish</h2>
+<p>Carbons, silicons and apps publish the same way. Point <code>starter publish</code> at a folder or a single
+file.</p>
+<pre data-lang="shell"><code>starter publish i:researcher researcher/       # isi.silicon and the prompts it uses
+starter publish f:escalate escalate.silicon    # one function file
+starter publish f:mood mood/                   # function.py and requirements.txt
+starter publish g:plain-english plain.md       # a gene: Markdown
+starter publish i:ring.caller caller/          # an app, under its own name
+</code></pre>
+<table>
+<thead><tr><th>Kind</th><th>Must contain</th></tr></thead>
+<tbody>
+<tr><td>Isi</td><td><code>isi.silicon</code> with one or more <code>isi</code> blocks, plus the files their <code>dna</code> uses.</td></tr>
+<tr><td>Function</td><td><code>function.silicon</code> or <code>function.py</code>, plus a <code>requirements.txt</code> if Python needs libraries.</td></tr>
+<tr><td>Gene</td><td>Markdown text.</td></tr>
+<tr><td>Starter</td><td>A project with its main <code>.silicon</code> file.</td></tr>
+</tbody>
+</table>
+<p>A folder you haven't published is imported by its path, <code>from isis/scout import scout</code>, and reads the
+same files it will once it's published as <code>i:scout</code>.</p>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

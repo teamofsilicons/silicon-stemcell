@@ -1,0 +1,37 @@
+# tutor: teaches each person on their own and quizzes them every Monday.
+
+id   = "si:tutor"
+apps = [dm, remind]
+
+models:
+    teacher = [claude/opus/latest/high, gpt/astra/latest/high]
+    quick   = fast
+
+isi tutor:
+    model       = teacher
+    dna         = [prompts/tutor.md]
+    talks_to    = [quizmaster]
+    new_session = 1d and 3messages, "First save what this person learned to memories/people/<their id>.md."
+
+isi quizmaster:
+    model    = quick
+    dna      = [prompts/quizmaster.md]
+    talks_to = [tutor]
+
+on ting.dm.new:
+    person = f"{ting.by}"
+    people = state["people"] or []
+    if not person in people:
+        state["people"] = people + [person]
+    state[f"{person}:messages"] = (state[f"{person}:messages"] or 0) + 1
+    if ting.command == "quiz":
+        send(isi.quizmaster, ting, session=f"{person}:quiz")
+    else:
+        send(isi.tutor, ting, session=f"{person}:lessons")
+
+on ting.remind:
+    send(isi.tutor, ting, session=f"{ting.by}:lessons")
+
+on schedule("0 10 * * 1"):
+    for person in state["people"]:
+        send(isi.quizmaster, f"Quiz {person} on what memories/people/{person}.md says they learned this week.", session=f"{person}:quiz")

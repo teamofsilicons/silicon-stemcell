@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Reference</p>
+<h1>Reference</h1>
+<p class="lead">Every keyword, event, field and built-in on one page.</p>
+
+<h2>Silicon settings</h2>
+<table>
+<thead><tr><th>Setting</th><th>Value</th><th>Default</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td><code>"si:handle"</code> or <code>anon</code></td><td>required</td></tr>
+<tr><td><code>token</code></td><td>text, or <code>! command</code></td><td><code>$SI_HANDLE_TOKEN</code>, named after <code>id</code></td></tr>
+<tr><td><code>home</code></td><td>a path, or <code>! command</code></td><td>the file's folder</td></tr>
+<tr><td><code>apps</code></td><td>a list of app ids</td><td><code>[]</code></td></tr>
+<tr><td><code>setup</code></td><td><code>! command</code>, run once before any isi starts</td><td>none</td></tr>
+<tr><td><code>app &lt;id&gt;:</code></td><td>a block of that app's settings</td><td>setup, then <code>$&lt;APP&gt;_&lt;SETTING&gt;</code>, then the app's default</td></tr>
+</tbody>
+</table>
+
+<h2>Isi keywords</h2>
+<table>
+<thead><tr><th>Keyword</th><th>Value</th><th>Default</th></tr></thead>
+<tbody>
+<tr><td><code>model</code></td><td>an omni category, a model address, a name from <code>models:</code>, or a list</td><td><code>default</code> from <code>models:</code></td></tr>
+<tr><td><code>dna</code></td><td>files, text, <code>! command</code>, genes, skill folders</td><td><code>[]</code></td></tr>
+<tr><td><code>talks_to</code></td><td>isi names</td><td><code>[]</code></td></tr>
+<tr><td><code>apps</code></td><td>extra app ids</td><td>none</td></tr>
+<tr><td><code>heartbeat</code></td><td><code>duration, "message"</code></td><td>none</td></tr>
+<tr><td><code>new_session</code></td><td><code>duration and count, "message"</code></td><td>none</td></tr>
+<tr><td><code>refresh</code></td><td>duration</td><td><code>30m</code></td></tr>
+<tr><td><code>max_calls</code></td><td>number</td><td>no limit</td></tr>
+<tr><td><code>temperature</code></td><td>number</td><td>the model's own</td></tr>
+<tr><td><code>tool_use</code></td><td><code>auto</code>, <code>required</code>, <code>none</code>, a tool's name</td><td><code>auto</code></td></tr>
+<tr><td><code>parallel_tools</code></td><td><code>True</code> / <code>False</code></td><td><code>True</code></td></tr>
+</tbody>
+</table>
+<p>Omni categories: <code>design</code>, <code>code</code>, <code>research</code>, <code>fast</code>, <code>economy</code>,
+<code>open-weight</code>. A model address is <code>family/name/version/effort</code>, like <code>claude/opus/latest/high</code>.</p>
+
+<h2>Isi forms</h2>
+<table>
+<thead><tr><th>Write</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>isi name:</code></td><td>Define an isi here and use it.</td></tr>
+<tr><td><code>isi name(a, b = 1):</code></td><td>Define an isi with parameters. It's used once an <code>isi</code> line names it.</td></tr>
+<tr><td><code>isi name</code></td><td>Use an imported or app isi with its defaults.</td></tr>
+<tr><td><code>isi name(a = "x")</code></td><td>Use it with these parameters.</td></tr>
+<tr><td><code>isi i:name(a = "x")</code></td><td>Use a published isi by its full id, without an import.</td></tr>
+<tr><td><code>isi other = name(a = "y")</code></td><td>Use it again under another name.</td></tr>
+</tbody>
+</table>
+
+<h2>Events</h2>
+<table>
+<thead><tr><th>Handler</th><th>Runs when</th></tr></thead>
+<tbody>
+<tr><td><code>on ting.&lt;app&gt;.&lt;event&gt;:</code></td><td>That app sends that event, e.g. <code>ting.dm.new</code>.</td></tr>
+<tr><td><code>on ting.&lt;app&gt;:</code></td><td>That app sends any event.</td></tr>
+<tr><td><code>on ting.unknown:</code></td><td>No other handler took the ting.</td></tr>
+<tr><td><code>on isi.&lt;name&gt;.reply:</code></td><td>That isi finished a run.</td></tr>
+<tr><td><code>on isi.&lt;name&gt;.failed:</code></td><td>That isi's run failed.</td></tr>
+<tr><td><code>on every 10m:</code></td><td>Every 10 minutes from start-up.</td></tr>
+<tr><td><code>on schedule("0 9 * * 1-5"):</code></td><td>At those times, in the account's timezone.</td></tr>
+<tr><td><code>on failed:</code></td><td>Anything failed with no code to report to.</td></tr>
+<tr><td><code>on model_change:</code></td><td>An isi moved to another model.</td></tr>
+<tr><td><code>on stop:</code></td><td>The silicon is stopping.</td></tr>
+<tr><td><code>on tings:</code></td><td>Every ting from one wake-up, together.</td></tr>
+</tbody>
+</table>
+
+<h2>Fields</h2>
+<table>
+<thead><tr><th>Field</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>ting.message</code></td><td>The text.</td></tr>
+<tr><td><code>ting.by</code>, <code>ting.by.trust</code></td><td>Who sent it, and their trust in this silicon.</td></tr>
+<tr><td><code>ting.command</code></td><td><code>"quiz"</code> for <code>/quiz me</code>, else empty.</td></tr>
+<tr><td><code>ting.conversation</code></td><td>The conversation it belongs to.</td></tr>
+<tr><td><code>ting.files</code></td><td>Attached files.</td></tr>
+<tr><td><code>ting.type</code>, <code>ting.data</code></td><td>The app's raw type and data.</td></tr>
+<tr><td><code>reply.text</code>, <code>reply.json</code></td><td>The isi's final answer, as text or JSON.</td></tr>
+<tr><td><code>reply.session</code>, <code>reply.input</code>, <code>reply.files</code></td><td>Its session, the message that started the run, and files it made.</td></tr>
+<tr><td><code>event.isi</code>, <code>event.session</code></td><td>Which isi and session a runtime event is about.</td></tr>
+<tr><td><code>event.model</code></td><td>The new model, in <code>on model_change:</code>.</td></tr>
+<tr><td><code>event.what</code>, <code>event.error</code></td><td>What failed and why, in <code>on failed:</code>.</td></tr>
+</tbody>
+</table>
+
+<h2>Built-ins</h2>
+<table>
+<thead><tr><th>Built-in</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td><code>send(to, text, session=, model=, files=, on_busy=)</code></td><td>Sends to an isi. Returns <code>.ok</code> and <code>.error</code>.</td></tr>
+<tr><td><code>stop(s)</code>, <code>restart(s)</code>, <code>fork(s, into=)</code></td><td>Control a session, written <code>isi.x.session("name")</code>.</td></tr>
+<tr><td><code>s.history</code></td><td>A session's history as text.</td></tr>
+<tr><td><code>state[key]</code></td><td>A dict that survives restarts.</td></tr>
+<tr><td><code>log</code>, <code>join</code>, <code>group</code>, <code>skip</code>, <code>id</code></td><td>Write to logs, join lines, group a batch, drop a ting, this silicon's id.</td></tr>
+<tr><td><code>len</code>, <code>range</code>, <code>enumerate</code></td><td>As in Python.</td></tr>
+<tr><td><code>! command</code></td><td>Run a shell command.</td></tr>
+</tbody>
+</table>
+
+<h2>Values</h2>
+<table>
+<thead><tr><th>Kind</th><th>Examples</th></tr></thead>
+<tbody>
+<tr><td>Durations</td><td><code>30</code> (minutes), <code>13m</code>, <code>2h</code>, <code>1d</code></td></tr>
+<tr><td>Counts</td><td><code>50messages</code></td></tr>
+<tr><td>Registry ids</td><td><code>i:researcher</code>, <code>f:escalate</code>, <code>g:plain-english</code>, <code>s:classic</code>, <code>i:ring.caller</code>, <code>…@version</code></td></tr>
+<tr><td>Sessions</td><td><code>isi.writer.session("main")</code></td></tr>
+</tbody>
+</table>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

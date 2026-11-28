@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your first silicon · Silicon docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body>
+<main class="doc">
+<p class="eyebrow">Start</p>
+<h1>Your first silicon</h1>
+<p class="lead">Build a helper that answers DMs, then give it a second isi and a rule for which one
+answers. It takes two files.</p>
+
+<h2>1. Make the folder</h2>
+<pre data-lang="files"><code>helper/
+  helper.silicon
+  prompts/
+    helper.md
+</code></pre>
+
+<p>The prompt is plain Markdown. Anything in an isi's <code>dna</code> becomes part of its prompt.</p>
+<pre data-lang="markdown"><code># prompts/helper.md
+You are Helper. Answer questions clearly and briefly. If you don't know, say so.
+</code></pre>
+
+<h2>2. Write the silicon</h2>
+<pre data-lang="silicon"><code># helper: one isi answers every DM.
+
+id   = "si:helper"
+apps = [dm]
+
+isi helper:
+    model = fast
+    dna   = [prompts/helper.md]
+
+on ting.dm.new:
+    send(isi.helper, ting)
+</code></pre>
+
+<ul>
+<li>The top lines describe the silicon: its account and the apps it uses.</li>
+<li><code>isi helper:</code> and the indented lines under it describe one isi.</li>
+<li><code>on ting.dm.new:</code> is a handler. It runs each time the <code>dm</code> app reports a new message, and
+<code>send</code> hands that message, the <code>ting</code>, to the helper.</li>
+</ul>
+
+<h2>3. Start it</h2>
+<p>With no <code>token</code> line, the silicon reads its token from an environment variable named after the
+<code>id</code>: <code>si:helper</code> reads <code>$SI_HELPER_TOKEN</code>. You can also write it in the file, or get it
+from a command (<a href="settings.html#silicon-settings">Settings and apps</a>). Then start it from the folder:</p>
+<pre data-lang="shell"><code>silicon connect helper.silicon
+</code></pre>
+<p><a href="install.html">Install and run</a> covers installing Silicon, creating the account, and what
+connecting shows you.</p>
+<p>DM <code>si:helper</code> and the helper answers. Each person who writes gets their own conversation with it,
+so Ana's messages never show up in Dev's.</p>
+
+<h2>4. Add a second isi</h2>
+<p>Give coding questions to a coder. Messages that start with <code>/code</code> go to it, and everything else
+still goes to the helper.</p>
+<pre data-lang="silicon"><code>id   = "si:helper"
+apps = [dm]
+
+isi helper:
+    model = fast
+    dna   = [prompts/helper.md]
+
+isi coder:
+    model = code
+    dna   = [prompts/coder.md]
+
+on ting.dm.new:
+    if ting.command == "code":
+        send(isi.coder, ting)
+    else:
+        send(isi.helper, ting)
+</code></pre>
+<p><code>ting.command</code> is the first word of a message that starts with <code>/</code>:
+<code>/code why does this loop never end?</code> gives <code>"code"</code>. Add <code>prompts/coder.md</code>
+next to the helper's prompt, and restart.</p>
+
+<h2>5. Keep one ongoing conversation</h2>
+<p>By default each sender gets their own session. To keep everything in one conversation instead, name
+the session yourself. Any name works; it's created the first time you use it.</p>
+<pre data-lang="silicon"><code>on ting.dm.new:
+    send(isi.helper, ting, session="main")
+</code></pre>
+
+<h2>Next</h2>
+<ul>
+<li><a href="isis.html">Isis and models</a>: wake an isi on a timer, give it memory, pick its models.</li>
+<li><a href="sessions.html">Sessions</a>: name, stop, restart and fork conversations.</li>
+<li><a href="examples.html">Examples</a>: complete silicons to copy from.</li>
+</ul>
+</main>
+<script src="assets/docs.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# helper: one isi that answers DMs. The smallest useful silicon.
+
+id   = "si:helper"
+apps = [dm]
+
+models:
+    default = [claude/sonnet/latest/medium, gpt/sol, gemini/hydrogen]
+
+isi helper:
+    dna       = [prompts/helper.md, ! date +%A]
+    heartbeat = 30m, "Anything you promised someone and haven't done? If not, stay quiet."
+
+on ting.dm.new:
+    send(isi.helper, ting)
