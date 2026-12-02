@@ -64,6 +64,8 @@ def ensure_omni(log):
 
 
 class OmniClient:
+    on_event = None       # on_event(session_id, event): everything a turn does, for a live view (apps.start_stream)
+
     def __init__(self, path=None, log=print):
         self.log = log
         self.sock = socket.socket(socket.AF_UNIX)
@@ -114,11 +116,19 @@ class OmniClient:
             callback(None, {"message": "omni closed the connection"})
         self.waiting.clear()
 
+    def _emit(self, sid, event):
+        if self.on_event:
+            try:
+                self.on_event(sid, event)
+            except Exception:                              # a live view never breaks a turn
+                pass
+
     def _incoming(self, msg):
         p = msg.get("params") or {}
         if msg["method"] == "session/update":
             update = p.get("update") or {}
             kind = update.get("sessionUpdate")
+            self._emit(p.get("sessionId"), update)
             if kind == "agent_message_chunk":
                 self.text[p["sessionId"]] = self.text.get(p["sessionId"], "") + (update.get("content") or {}).get("text", "")
             elif kind == "tool_call":
@@ -143,20 +153,22 @@ class OmniClient:
         """Start a turn. done(text, stop_reason, error) is called when it ends."""
         self.text[sid] = ""
         blocks = [{"type": "text", "text": text}] + [_file_block(f) for f in files or []]
+        self._emit(sid, {"sessionUpdate": "prompt", "text": text, "files": [str(f) for f in files or []]})
 
         def finished(result, error):
             reply = self.text.pop(sid, "")
-            if error:
-                done(reply, "error", error.get("message", str(error)))
-            else:
-                done(reply, result.get("stopReason", "end_turn"), None)
+            stop, why = ("error", error.get("message", str(error))) if error else (result.get("stopReason", "end_turn"), None)
+            self._emit(sid, {"sessionUpdate": "turn_end", "stopReason": stop, "error": why})
+            done(reply, stop, why)
         self._request("session/prompt", {"sessionId": sid, "prompt": blocks}, finished)
 
     def inject(self, sid, text):
+        self._emit(sid, {"sessionUpdate": "inject", "text": text})
         self._request("_omni/session/inject", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]},
                       lambda result, error: None)
 
     def cancel(self, sid):
+        self._emit(sid, {"sessionUpdate": "cancel"})
         self._write({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}})
 
     def set_models(self, sid, models):
@@ -180,6 +192,8 @@ def _file_block(path):
 class FakeOmni:
     """No models. `reply(session, text)` returns the isi's reply text, or None to leave the run going
     (finish it later with `finish`). Raise OmniError from it to make the run fail."""
+
+    on_event = None
 
     def __init__(self, reply=None):
         self.reply = reply or (lambda session, text: f"(no model) got: {text}")
