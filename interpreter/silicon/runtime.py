@@ -9,7 +9,7 @@ from .values import (EMPTY, SKIP, Address, Bare, Count, Dest, Duration, Obj, Ses
 CATEGORIES = ("design", "code", "research", "fast", "economy", "open-weight")   # omni's categories.json
 RECEIVED = ("new_message", "dm.new_message", "dm.msg.received", "dm.new")
 SENT = ("message_sent", "dm.msg.sent", "dm.ack")
-SETTINGS = ("id", "token", "home", "apps", "setup")
+SETTINGS = ("id", "token", "home", "apps", "setup", "stream")
 NUDGE = "This session has been running a while. If it's a good moment, start a fresh one."
 current = None          # the running Silicon, for `from silicon import send, state, log`
 
@@ -72,6 +72,7 @@ class Silicon:
         self.signed_in, self.children = [], []              # apps signed in as this silicon; processes to stop with it
         self.program = self._stamp()
         self.app_home = ""                                  # where apps keep this silicon's sign-in, once connected
+        self.stream_url = ""                                # where people watch this silicon, once it streams
         self.state, self.sessions, self.model_overrides, self.state_dir = {}, {}, {}, ""
         self.main = self.load_module(self.path, main=True)
         env = self.main.env
@@ -239,6 +240,12 @@ class Silicon:
         self.line = 0
         if not self.id:
             self.issue("error", "the file needs an id, like id = \"si:helper\" (or id = anon)")
+        viewers = [str(v) for v in self.as_list(self.main.env.get("stream"))]
+        for v in viewers:
+            if not re.fullmatch(r"everyone|(c|si):[\w.-]+", v):
+                self.issue("error", f"stream: '{v}' is not an account like \"c:ana\" or \"si:bot\", or everyone")
+        if viewers and self.id == "anon":
+            self.issue("error", "stream needs the silicon's own id: an anon silicon can't own a Stream room")
 
     def _suggest(self, word, options):
         import difflib

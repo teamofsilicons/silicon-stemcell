@@ -1,5 +1,11 @@
 # Implementation diary
 
+### 8.0.1 — Watch a silicon live
+
+A `.silicon` file can name who may watch it: `stream = ["c:ana", "si:ops"]` or `stream = everyone`. At start the interpreter installs `silicon-stream` through Silicon Apps if it is missing, signs it in with the silicon's token like its other apps, and creates (or updates) a room named after the silicon's id whose join rule is that list and whose send rule is `owner`. Every activity log line, omni's tool calls included, then goes to that room as one `text/plain` frame on the track `activity`, through one long `silicon-stream send --stdin --lines`.
+
+Streaming never holds the silicon up: lines go through a queue of 1000 and are dropped when it is full, and a `send` that ends is started again 30 seconds later after the sign-in is checked. `silicon check` rejects values that are not `everyone` or an account id, and `stream` on an anon silicon.
+
 ### 7.0.9 — Internet and sleep recovery
 
 Internet outages and system wake pause ISIs until internet checks have succeeded for at least 15 seconds and the system has been awake for at least 15 seconds. A fresh outage or sleep resets the wait. Recovery sends `internet is back now, continue`, `system is awake now, continue`, or both. Omni has no pause command, so the interpreter stops its execution and reopens the same session, preserving its history and accepted messages. Old event listeners cannot end the resumed worker.
