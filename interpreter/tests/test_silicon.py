@@ -600,16 +600,24 @@ class Stream(Case):
         self.addCleanup(lambda: [p.kill() for p in rt.children])
         self.assertEqual(rt.stream_url, apps.WATCH + "r-1")
         rt.log("helper:main <- hello", kind="send")
+        rt.sessions["helper:main"] = {"omni": "sid-7"}
+        rt.omni.on_event("sid-7", {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hi" * 9000}})
         for _ in range(100):
             with open(exe + ".out") as f:
                 calls = f.read()
-            if "frame [send] helper:main <- hello" in calls:
+            if "frame [send] helper:main <- hello" in calls and '"session":"helper:main"' in calls:
                 break
             time.sleep(0.05)
         self.assertIn("rooms new --name si:t --join only:c:ana,si:bob --send owner --json", calls)
         self.assertIn("send r-1 --stdin --lines --track activity --type text/plain -q", calls)
+        self.assertIn("send r-1 --stdin --lines --track events --type application/json -q", calls)
         self.assertIn("frame [send] helper:main <- hello", calls)
         self.assertIn("[send] helper:main <- hello", seen)                         # the local log still gets it
+        frames = [json.loads(line[6:]) for line in calls.splitlines() if line.startswith("frame {")]
+        self.assertIn("[send] helper:main <- hello", [f.get("line") for f in frames if f["kind"] == "log"])
+        chunk = next(f for f in frames if f["kind"] == "omni")
+        self.assertEqual(chunk["session"], "helper:main")                         # omni's session id, named
+        self.assertTrue(chunk["update"]["content"]["text"].endswith("(10000 more characters)"))   # long text trimmed
 
 
 class Boilerplate(Case):

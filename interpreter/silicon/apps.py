@@ -4,7 +4,7 @@ silicon's activity to a Silicon Stream room when the file says `stream = ...`.
 Draft: until apps publish a manifest, an app is a command on PATH that takes `login --slt-stdin`,
 `login status --json` and keeps its sign-in under $SILICON_HOME. Only dm's incoming messages are read.
 """
-import atexit, json, os, queue, shutil, subprocess, threading, time
+import atexit, datetime, json, os, queue, shutil, subprocess, threading, time
 
 from .omni import _apps_bin
 
@@ -91,7 +91,9 @@ def stream_rule(viewers):
 
 
 def start_stream(rt, accounts, home, viewers):
-    """Opens (or updates) the room named after the silicon, then sends every log line to it."""
+    """Opens (or updates) the room named after the silicon, then sends it everything the silicon does: each log
+    line as text on `activity`, and each log line and omni event (prompts, reply text as it comes, thoughts, tool
+    calls and their output, turn ends) as JSON on `events`."""
     exe = _command(STREAM, rt)
     if not exe or _sign_in(rt, exe, STREAM, accounts, home) is None:
         return rt.log("stream not started", kind="warning")
@@ -103,28 +105,57 @@ def start_stream(rt, accounts, home, viewers):
     ok, room, _ = _run([exe] + how + ["--join", stream_rule(viewers), "--send", "owner", "--json"], home)
     if not ok or not room.get("id"):
         return rt.log(f"stream not started: could not open the room: {_why(room)}", kind="warning")
-    lines, show = queue.Queue(1000), rt.log_fn
+    lines, events, show = queue.Queue(1000), queue.Queue(5000), rt.log_fn
+
+    def put(q, item):
+        try:
+            q.put_nowait(item)
+        except queue.Full:                                       # the stream is down: drop rather than slow the silicon
+            pass
+
+    def event(e):                                                # one JSON frame per line, far under the 1 MiB limit
+        e = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"), **trim(e)}
+        text = json.dumps(e, separators=(",", ":"), default=str)
+        if len(text) > 200000:
+            text = json.dumps({"at": e["at"], "kind": e.get("kind"), "session": e.get("session"), "truncated": True})
+        put(events, text)
 
     def tee(line):
         show(line)
-        try:
-            lines.put_nowait(line.replace("\n", " ")[:16000])   # one frame per line, far under Stream's 1 MiB frame limit
-        except queue.Full:                                       # the stream is down: drop rather than slow the silicon
-            pass
+        put(lines, line.replace("\n", " ")[:16000])
+        event({"kind": "log", "line": line})
+
+    def omni_event(sid, update):
+        key = next((k for k, r in list(rt.sessions.items()) if r.get("omni") == sid), sid)   # the reader thread
+        event({"kind": "omni", "session": key, "update": update})
     rt.log_fn = tee
     if hasattr(rt.omni, "log"):                                   # omni's tool calls are activity too
         rt.omni.log = tee
+    if hasattr(rt.omni, "on_event"):                              # and everything a turn does: text, thoughts, tools
+        rt.omni.on_event = omni_event
     rt.stream_url = WATCH + room["id"]
-    threading.Thread(target=publish, args=(rt, exe, home, room["id"], lines,
-                                           lambda: _sign_in(rt, exe, STREAM, accounts, home)), daemon=True).start()
+    sign_in = lambda: _sign_in(rt, exe, STREAM, accounts, home)
+    for q, track, kind in ((lines, "activity", "text/plain"), (events, "events", "application/json")):
+        threading.Thread(target=publish, args=(rt, exe, home, room["id"], q, sign_in, track, kind), daemon=True).start()
     rt.log(f"streaming to {rt.stream_url} (watch: {', '.join(viewers)})", kind="start")
 
 
-def publish(rt, exe, home, room, lines, sign_in, retry=30):
+def trim(value, limit=8000):
+    """Long strings (file contents, command output) cut to `limit` characters, so one event stays one small frame."""
+    if isinstance(value, str):
+        return value if len(value) <= limit else value[:limit] + f"… ({len(value) - limit} more characters)"
+    if isinstance(value, dict):
+        return {k: trim(v, limit) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [trim(v, limit) for v in value[:200]]
+    return value
+
+
+def publish(rt, exe, home, room, lines, sign_in, track="activity", kind="text/plain", retry=30):
     """Feeds lines to one long `silicon-stream send`. When it ends (network, sign-in), it starts again after
     `retry` seconds. Lines wait in the queue meanwhile; Stream keeps no history, so viewers see only what's live."""
     while True:
-        p = subprocess.Popen([exe, "send", room, "--stdin", "--lines", "--track", "activity", "--type", "text/plain", "-q"],
+        p = subprocess.Popen([exe, "send", room, "--stdin", "--lines", "--track", track, "--type", kind, "-q"],
                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              env={**os.environ, "SILICON_HOME": home})
         rt.children.append(p)
@@ -138,7 +169,7 @@ def publish(rt, exe, home, room, lines, sign_in, retry=30):
         _, err = p.communicate()                                # reaps it and closes its pipes
         why = (err.strip().splitlines() or [f"exit {p.returncode}"])[-1]
         rt.children.remove(p)
-        rt.log(f"stream stopped ({why}); trying again in {retry}s", kind="warning")
+        rt.log(f"stream {track} stopped ({why}); trying again in {retry}s", kind="warning")
         time.sleep(retry)
         sign_in()
 

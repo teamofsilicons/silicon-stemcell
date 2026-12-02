@@ -1,5 +1,9 @@
 # Implementation diary
 
+### 8.0.2 — Everything a silicon does, live
+
+A streaming silicon now also sends the track `events` (`application/json`), one object per line: every log line (`kind: log`) and every omni event of every isi session (`kind: omni`, with `session` as `isi:name` and the ACP `update`). `OmniClient.on_event` reports each `session/update` (reply and thought chunks, tool calls and their updates, plans) plus three of its own: `prompt` with the full text and files, `inject`, `cancel`, and `turn_end` with the stop reason. Strings over 8000 characters are cut, and an event over 200 KB is replaced by a stub. The text track `activity` is unchanged. Each track has its own `silicon-stream send`, queue and restart.
+
 ### 8.0.1 — Watch a silicon live
 
 A `.silicon` file can name who may watch it: `stream = ["c:ana", "si:ops"]` or `stream = everyone`. At start the interpreter installs `silicon-stream` through Silicon Apps if it is missing, signs it in with the silicon's token like its other apps, and creates (or updates) a room named after the silicon's id whose join rule is that list and whose send rule is `owner`. Every activity log line, omni's tool calls included, then goes to that room as one `text/plain` frame on the track `activity`, through one long `silicon-stream send --stdin --lines`.

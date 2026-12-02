@@ -44,7 +44,7 @@ It should read like config, even to a non-dev.
 
 **Streaming.** With `stream` set, a running silicon owns a Silicon Stream room named after its `id` and sends its
 log there, one frame per line, on the track `activity` (`text/plain`): sends and replies (first line), tool calls,
-events, app calls, warnings and errors. The room's join rule is the list (or `everyone`: any signed-in account);
+events, app calls, warnings and errors. Everything else goes on the track `events` as JSON, one object per line: each log line (`{"kind":"log","line"}`) and every omni event of every isi session (`{"kind":"omni","session":"intuit:main","update"}`): the full prompt, reply text as it is written, thoughts, tool calls with their input and output, and how the turn ended. Long strings are cut to 8000 characters. The room's join rule is the list (or `everyone`: any signed-in account);
 only the silicon may send. The rule is set again at every start. Silicon Apps installs `silicon-stream` when it's
 missing, and the silicon signs in to it with its own token. It needs a token and a real `id`. A stream that
 drops never stops the silicon: it starts again after 30 seconds, up to 1000 lines wait meanwhile, and lines past

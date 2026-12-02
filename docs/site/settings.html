@@ -56,13 +56,13 @@ apps  = [dm, ring, write]
 </code></pre>
 <p>With <code>stream</code> set, a running silicon sends its activity to a <a href="https://stream.teamofsilicons.com">Silicon Stream</a>
 room named after its id, one line per thing it does: messages to and from its isis (their first line), the tools
-they use, events, app calls and errors. The accounts you list see the room in their Streams and watch it there, or
+they use, events, app calls and errors. Alongside, as JSON on the track <code>events</code>: every prompt in full, each reply as it is written, thoughts, and every tool call with its input and output. The accounts you list see the room in their Streams and watch it there, or
 with <code>silicon-stream listen</code>. Only the silicon can send to it. The run's summary prints the link.</p>
 <p>Nothing else needs setting up: Silicon Apps installs Stream if it's missing, and the silicon signs in to it with its
 own token. Stream keeps no history, so a viewer sees what happens after they open the room. If the stream drops,
 the silicon carries on and the stream starts again 30 seconds later.</p>
-<div class="note"><p><code>everyone</code> means any signed-in account. The lines can quote what people send the silicon,
-so list the people who should see that.</p></div>
+<div class="note"><p><code>everyone</code> means any signed-in account. The stream shows everything the silicon reads and
+writes, including what people send it and what its tools print, so list only the people who should see that.</p></div>
 
 <h2>App settings</h2>
 <p>Each app has its own settings, like the chat a telegram bot posts to or the voice peek speaks with. Set
