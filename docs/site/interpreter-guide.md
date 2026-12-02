@@ -40,6 +40,17 @@ It should read like config, even to a non-dev.
 | `token` | text, or `! command` | read from an environment variable named after `id` (below) | Credential for `id`. Write it here, get it from a command (`! security find-generic-password -s si-trainer -w`), or leave it out to read it from the environment. | Decided |
 | `home` | path, or `! command` | `! pwd`: the folder the file is in | Where the silicon lives on the device. | Decided |
 | `apps` | list of app ids | `[]` | Apps every isi in the silicon can use. | Decided |
+| `stream` | list of accounts `["c:ana", "si:ops"]`, or `everyone` | none: nothing is streamed | Who may watch the silicon's activity live on Silicon Stream (below). | Draft |
+
+**Streaming.** With `stream` set, a running silicon owns a Silicon Stream room named after its `id` and sends its
+log there, one frame per line, on the track `activity` (`text/plain`): sends and replies (first line), tool calls,
+events, app calls, warnings and errors. The room's join rule is the list (or `everyone`: any signed-in account);
+only the silicon may send. The rule is set again at every start. Silicon Apps installs `silicon-stream` when it's
+missing, and the silicon signs in to it with its own token. It needs a token and a real `id`. A stream that
+drops never stops the silicon: it starts again after 30 seconds, up to 1000 lines wait meanwhile, and lines past
+that are dropped. Watch at
+`https://stream.teamofsilicons.com/streams/<room id>`, which the run's summary prints. (Draft: what is streamed,
+the room's name, full messages and live reply text)
 
 **Token from the environment.** When `token` is left out, the runtime reads it from an environment
 variable built from `id`: `si:trainer` → `$SI_TRAINER_TOKEN`. It only does this when `token` is

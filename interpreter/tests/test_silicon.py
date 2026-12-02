@@ -1,5 +1,5 @@
 """Runs the test silicons and small inline ones against a fake omni. python3 -m unittest discover tests"""
-import datetime, json, os, sys, tempfile, textwrap, unittest
+import datetime, json, os, sys, tempfile, textwrap, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -557,6 +557,59 @@ class DmInbox(unittest.TestCase):
         self.assertIsNone(dm_ting(line, "u-ada"))                                 # our own message: never answer it
         self.assertIsNone(dm_ting({**line, "type": "message_status"}, "u-me"))
         self.assertIsNone(dm_ting({**line, "message": {**line["message"], "deleted_at": "x"}}, "u-me"))
+
+
+# A stand-in for the silicon-stream command: signed in as si:t, owns no room yet, and `send` copies stdin to a file.
+FAKE_STREAM = '''import json, sys
+out = sys.argv[0] + ".out"
+args = sys.argv[1:]
+with open(out, "a") as f:
+    f.write(" ".join(args) + "\\n")
+if args[:2] == ["login", "status"]:
+    print(json.dumps({"authenticated": True, "id": "si:t"}))
+elif args[:2] == ["rooms", "ls"]:
+    print(json.dumps({"rooms": [{"id": "r-other", "name": "something else"}]}))
+elif args[:2] == ["rooms", "new"]:
+    print(json.dumps({"id": "r-1", "name": "si:t"}))
+elif args[0] == "send":
+    for line in sys.stdin:
+        with open(out, "a") as f:
+            f.write("frame " + line)
+'''
+
+
+class Stream(Case):
+    def test_the_setting_is_checked(self):
+        self.assertEqual(self.errors(self.inline('id = "si:t"\nstream = everyone\n')), [])
+        self.assertTrue(any("not an account" in e for e in self.errors(self.inline('id = "si:t"\nstream = ["c:ana", "ana"]\n'))))
+        self.assertTrue(any("anon" in e for e in self.errors(self.inline('id = anon\nstream = ["c:ana"]\n'))))
+
+    def test_activity_reaches_the_room(self):
+        from unittest import mock
+        from silicon import apps
+        bin_dir = tempfile.mkdtemp(prefix="silicon-bin-")
+        exe = os.path.join(bin_dir, "silicon-stream")
+        with open(exe, "w") as f:
+            f.write(f"#!{sys.executable}\n" + FAKE_STREAM)
+        os.chmod(exe, 0o755)
+        rt = self.inline('id = "si:t"\nstream = ["c:ana", "si:bob"]\n')
+        seen = []
+        rt.log_fn = seen.append
+        with mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ["PATH"]}):
+            apps.start_stream(rt, ["unused"], tempfile.mkdtemp(prefix="silicon-home-"), ["c:ana", "si:bob"])
+        self.addCleanup(lambda: [p.kill() for p in rt.children])
+        self.assertEqual(rt.stream_url, apps.WATCH + "r-1")
+        rt.log("helper:main <- hello", kind="send")
+        for _ in range(100):
+            with open(exe + ".out") as f:
+                calls = f.read()
+            if "frame [send] helper:main <- hello" in calls:
+                break
+            time.sleep(0.05)
+        self.assertIn("rooms new --name si:t --join only:c:ana,si:bob --send owner --json", calls)
+        self.assertIn("send r-1 --stdin --lines --track activity --type text/plain -q", calls)
+        self.assertIn("frame [send] helper:main <- hello", calls)
+        self.assertIn("[send] helper:main <- hello", seen)                         # the local log still gets it
 
 
 class Boilerplate(Case):

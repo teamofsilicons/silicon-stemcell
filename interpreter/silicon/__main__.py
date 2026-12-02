@@ -237,6 +237,8 @@ def summary(rt, port):
                  "\n           then: omni auth login main   (plugins: claude-code, codex, antigravity)")
     lines.append(f"  state    {rt.state_dir}")
     lines.append(f"  tings    http://127.0.0.1:{port}/ting" + (f"   and DMs to {rt.id}" if "dm" in rt.signed_in else ""))
+    if "stream" in rt.main.env:
+        lines.append(f"  stream   {rt.stream_url or ('not started; the log above says why' if rt.app_home else 'not started: the silicon is not signed in (no token)')}")
     if rt.id != "anon" and not rt.signed_in and rt.all_apps():
         lines.append(f"  This silicon is not signed in, so its apps can't act as {rt.id}. Give it a token: a `token = ! command` "
                      "line, or $SI_<NAME>_TOKEN.")
