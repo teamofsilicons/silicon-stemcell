@@ -1,11 +1,16 @@
-"""Signs the silicon in to Silicon Accounts and its apps, and turns DM's inbox into tings.
+"""Signs the silicon in to Silicon Accounts and its apps, turns DM's inbox into tings, and streams the
+silicon's activity to a Silicon Stream room when the file says `stream = ...`.
 
 Draft: until apps publish a manifest, an app is a command on PATH that takes `login --slt-stdin`,
 `login status --json` and keeps its sign-in under $SILICON_HOME. Only dm's incoming messages are read.
 """
-import atexit, json, os, shutil, subprocess, threading
+import atexit, json, os, queue, shutil, subprocess, threading, time
+
+from .omni import _apps_bin
 
 ACCOUNTS = shutil.which("silicon-accounts") or os.path.expanduser("~/.apps/bin/silicon-accounts")
+STREAM = "silicon-stream"
+WATCH = "https://stream.teamofsilicons.com/streams/"
 
 
 def _run(cmd, home, stdin=None):
@@ -39,18 +44,103 @@ def connect(rt, token):
         if not exe:
             rt.log(f"app '{app}' is not installed on this device", kind="warning")
             continue
-        ok, status, _ = _run([exe, "login", "status", "--json"], home)
-        if not (status.get("authenticated") and status.get("id") == rt.id):
-            ok, _, slt = _run(accounts + ["login", "--app", app, "--quiet"], home)
-            ok, status, _ = _run([exe, "login", "--slt-stdin", "--json"], home, slt + "\n") if ok else (False, {}, "")
-            if not ok:
-                rt.log(f"could not sign in to {app}: {_why(status)}", kind="warning")
-                continue
+        status = _sign_in(rt, exe, app, accounts, home)
+        if status is None:
+            continue
         signed_in.append(app)
         if app == "dm":
             threading.Thread(target=watch_dm, args=(rt, exe, home, status.get("uuid")), daemon=True).start()
     rt.log(f"signed in as {rt.id}; apps: {', '.join(signed_in) or 'none'}", kind="start")
+    viewers = [str(v) for v in rt.as_list(rt.main.env.get("stream"))]
+    if viewers:
+        try:
+            start_stream(rt, accounts, home, viewers)
+        except (OSError, subprocess.SubprocessError) as e:     # streaming is extra: it never stops the silicon
+            rt.log(f"stream not started: {e}", kind="warning")
     return signed_in
+
+
+def _sign_in(rt, exe, app, accounts, home):
+    """Signs one app in as the silicon unless it already is. Its login status, or None when it can't."""
+    ok, status, _ = _run([exe, "login", "status", "--json"], home)
+    if not (status.get("authenticated") and status.get("id") == rt.id):
+        ok, _, slt = _run(accounts + ["login", "--app", app, "--quiet"], home)
+        ok, status, _ = _run([exe, "login", "--slt-stdin", "--json"], home, slt + "\n") if ok else (False, {}, "")
+        if not ok:
+            rt.log(f"could not sign in to {app}: {_why(status)}", kind="warning")
+            return None
+    return status
+
+
+def _command(name, rt):
+    """A Silicon Apps command, installed first if this device doesn't have it. None, said why, when it can't be."""
+    find = lambda: shutil.which(name) or next((p for p in [os.path.join(_apps_bin(), name)] if os.path.exists(p)), None)
+    if not find():
+        apps = shutil.which("silicon-apps") or os.path.join(_apps_bin(), "silicon-apps")
+        rt.log(f"{name} is not installed; installing it with Silicon Apps", kind="start")
+        done = subprocess.run([apps, "install", name, "--yes"], capture_output=True, text=True, timeout=300)
+        if not find():
+            why = ((done.stderr or done.stdout).strip().splitlines() or ["it gave no reason"])[0]
+            rt.log(f"Silicon Apps could not install {name}: {why}", kind="warning")
+    return find()
+
+
+def stream_rule(viewers):
+    """The room's join rule. The silicon owns the room, and an owner may always join."""
+    return "everyone" if "everyone" in viewers else "only:" + ",".join(viewers)
+
+
+def start_stream(rt, accounts, home, viewers):
+    """Opens (or updates) the room named after the silicon, then sends every log line to it."""
+    exe = _command(STREAM, rt)
+    if not exe or _sign_in(rt, exe, STREAM, accounts, home) is None:
+        return rt.log("stream not started", kind="warning")
+    ok, owned, _ = _run([exe, "rooms", "ls", "--json"], home)
+    if not ok:                                              # never make a second room just because listing failed
+        return rt.log(f"stream not started: could not list rooms: {_why(owned)}", kind="warning")
+    room = next((r for r in owned.get("rooms", []) if r.get("name") == rt.id), None)
+    how = ["rooms", "set", room["id"]] if room else ["rooms", "new", "--name", rt.id]
+    ok, room, _ = _run([exe] + how + ["--join", stream_rule(viewers), "--send", "owner", "--json"], home)
+    if not ok or not room.get("id"):
+        return rt.log(f"stream not started: could not open the room: {_why(room)}", kind="warning")
+    lines, show = queue.Queue(1000), rt.log_fn
+
+    def tee(line):
+        show(line)
+        try:
+            lines.put_nowait(line.replace("\n", " ")[:16000])   # one frame per line, far under Stream's 1 MiB frame limit
+        except queue.Full:                                       # the stream is down: drop rather than slow the silicon
+            pass
+    rt.log_fn = tee
+    if hasattr(rt.omni, "log"):                                   # omni's tool calls are activity too
+        rt.omni.log = tee
+    rt.stream_url = WATCH + room["id"]
+    threading.Thread(target=publish, args=(rt, exe, home, room["id"], lines,
+                                           lambda: _sign_in(rt, exe, STREAM, accounts, home)), daemon=True).start()
+    rt.log(f"streaming to {rt.stream_url} (watch: {', '.join(viewers)})", kind="start")
+
+
+def publish(rt, exe, home, room, lines, sign_in, retry=30):
+    """Feeds lines to one long `silicon-stream send`. When it ends (network, sign-in), it starts again after
+    `retry` seconds. Lines wait in the queue meanwhile; Stream keeps no history, so viewers see only what's live."""
+    while True:
+        p = subprocess.Popen([exe, "send", room, "--stdin", "--lines", "--track", "activity", "--type", "text/plain", "-q"],
+                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                             env={**os.environ, "SILICON_HOME": home})
+        rt.children.append(p)
+        try:
+            while p.poll() is None:
+                p.stdin.write(lines.get() + "\n")
+                p.stdin.flush()
+        except OSError:                                         # it ended between two lines
+            pass
+        p.kill()
+        _, err = p.communicate()                                # reaps it and closes its pipes
+        why = (err.strip().splitlines() or [f"exit {p.returncode}"])[-1]
+        rt.children.remove(p)
+        rt.log(f"stream stopped ({why}); trying again in {retry}s", kind="warning")
+        time.sleep(retry)
+        sign_in()
 
 
 def dm_ting(line, me):

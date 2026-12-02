@@ -133,10 +133,8 @@ jobs:
           cd dist
           sha256sum silicon-*.tar.gz silicon-*.zip install.sh install.ps1 > SHA256SUMS
           cat > release-notes.md <<'NOTES'
-          Silicon 8.0.0 adds the .silicon language. One file names a Silicon's internal Silicons, their models and prompts, and what happens on each event. `silicon init NAME` makes a starting Silicon that answers every DM, and `silicon connect FILE.silicon` signs it in, shows which of its models this device can run, asks which to start on, and runs it.
+          Silicon 8.0.1 lets anyone watch a .silicon Silicon work, live. Add `stream = ["c:ana"]` (or `stream = everyone`) to the file: the running Silicon opens a Silicon Stream room named after its id and sends its activity there, one line per thing it does. The listed accounts watch it at stream.teamofsilicons.com, and the run's summary prints the link. Silicon Apps installs Silicon Stream when it is missing and the Silicon signs in with its own token, so nothing else needs setting up. A dropped stream never stops the Silicon.
 
-          .silicon files run on a bundled Python interpreter, so they need python3 3.9 or newer, and on Omni 2, which Silicon installs through Silicon Apps the first time it is needed. A running .silicon Silicon restarts on a new release between messages and keeps its sessions and state.
-
-          silicon.yaml Silicons are unchanged: the same command runs them on the same Rust interpreter, with Omni 0.10.5. No configuration migration is required from 7.0.9. Complete macOS and Linux bundles, catalog package archives, and Windows WSL2 bundles are included. Installers preserve credentials and runtime data. Windows ARM64 remains a preview. Verify downloads against SHA256SUMS. Documentation: https://docs.teamofsilicons.com
+          No configuration migration is required from 8.0.0, and files without `stream` behave as before. silicon.yaml Silicons are unchanged. Complete macOS and Linux bundles, catalog package archives, and Windows WSL2 bundles are included. Installers preserve credentials and runtime data. Windows ARM64 remains a preview. Verify downloads against SHA256SUMS. Documentation: https://docs.teamofsilicons.com
           NOTES
           gh release create "$RELEASE_TAG" --verify-tag --draft --title "Silicon $RELEASE_TAG" --notes-file release-notes.md silicon-*.tar.gz silicon-*.zip install.sh install.ps1 SHA256SUMS
