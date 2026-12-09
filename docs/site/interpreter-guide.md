@@ -352,6 +352,12 @@ like any setting a model doesn't support. (Decided)
 | `fork(...)` | `_omni/sessions/fork` |
 | An isi asks to use a tool | Always allowed: approval lives in the prompt (§13) |
 
+**When omni goes away.** If the omni daemon stops while the silicon runs (omni was updated, or it died), the runs
+in flight fail (`on isi.<name>.failed`). Before it handles the next event, the interpreter starts the installed
+omni and connects again; sessions carry on, since omni keeps them. If omni does not come back, sends fail, say
+why, and the interpreter tries again every 30 seconds. The DM inbox is watched the same way: when it stops, it
+starts again 30 seconds later, and messages sent meanwhile arrive then. (Draft)
+
 Open:
 - Does a pinned account still fail over, or is it "this account or nothing"?
 - How a privacy rule is written (local-only, no retention).
