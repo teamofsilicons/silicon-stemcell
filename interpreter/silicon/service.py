@@ -6,6 +6,8 @@ One launchd agent (macOS) or systemd user unit (Linux) per file, running `silico
 import getpass, hashlib, os, plistlib, re, shutil, subprocess, sys, time
 
 LABEL, UNIT = "com.teamofsilicons.silicon", "silicon"       # src/service.rs uses these for the silicon.yaml interpreter
+# What a supervisor does not pass on and the run reads: where things are. Never a token.
+CARRIED = ("PATH", "OMNI_HOME", "SILICON_HOME", "SILICON_REGISTRY")
 
 
 def name_for(file):
@@ -24,10 +26,10 @@ def silicon_command():
         return beside if os.path.isfile(beside) else shutil.which("silicon")
 
 
-def render_plist(name, argv, cwd, path, log):
+def render_plist(name, argv, cwd, env, log):
     return plistlib.dumps({
         "Label": f"{LABEL}.{name}", "ProgramArguments": argv, "WorkingDirectory": cwd,
-        "EnvironmentVariables": {"PATH": path},             # launchd's own PATH finds neither python3 nor omni
+        "EnvironmentVariables": env,                        # launchd's own PATH finds neither python3 nor omni
         "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 30, "ExitTimeOut": 90,
         "StandardOutPath": log, "StandardErrorPath": log}).decode()
 
@@ -42,7 +44,7 @@ def word(value, command=False):
     return value
 
 
-def render_unit(argv, cwd, path):
+def render_unit(argv, cwd, env):
     file = argv[-1].replace("%", "%%")
     return ("# Written by `silicon service install`; `silicon service uninstall FILE` removes it.\n"
             "[Unit]\n"
@@ -54,7 +56,7 @@ def render_unit(argv, cwd, path):
             "Type=simple\n"
             f"ExecStart={' '.join(word(a, True) for a in argv)}\n"
             f"WorkingDirectory={cwd.replace('%', '%%')}\n"
-            f"Environment={word('PATH=' + path)}\n"
+            + "".join(f"Environment={word(k + '=' + v)}\n" for k, v in env.items()) +
             "Restart=on-failure\n"
             "RestartSec=10\n"
             "KillMode=mixed\n"
@@ -90,10 +92,11 @@ def service(action, file):
         if not exe:
             print("The silicon command is not on PATH, so there is nothing for a service to run.")
             return 1
-        argv, cwd, env_path = [exe, "run", file], os.path.dirname(file), os.environ.get("PATH", os.defpath)
+        argv, cwd = [exe, "run", file], os.path.dirname(file)
+        env = {"PATH": os.defpath, **{k: os.environ[k] for k in CARRIED if os.environ.get(k)}}
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
-            f.write(render_plist(name, argv, cwd, env_path, log) if mac else render_unit(argv, cwd, env_path))
+            f.write(render_plist(name, argv, cwd, env, log) if mac else render_unit(argv, cwd, env))
         if mac:
             os.makedirs(os.path.dirname(log), exist_ok=True)
             ctl("bootout", target)                          # an earlier install of this file; "not loaded" is fine
