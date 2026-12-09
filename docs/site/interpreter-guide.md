@@ -856,8 +856,9 @@ The v0 interpreter is in `interpreter/` (see its README). (Draft: the command na
   - Linux: a systemd user unit in `~/.config/systemd/user`, log in the journal. It starts at boot only with
     linger on (`sudo loginctl enable-linger <user>`, once); without it, at login.
   - The token is never written into the service. A service does not see your terminal's environment, so
-    use a `token = ! command` line (§2) rather than `$SI_<NAME>_TOKEN`. The service's `PATH` is the one
-    of the terminal that installed it; install again after it changes.
+    use a `token = ! command` line (§2) rather than `$SI_<NAME>_TOKEN`. The service does get
+    `PATH`, `OMNI_HOME`, `SILICON_HOME` and `SILICON_REGISTRY` as the terminal that installed it had
+    them; install again after one changes.
   - Each file path gets its own service, so several silicons can run on one device. Install again after
     moving the file.
 
