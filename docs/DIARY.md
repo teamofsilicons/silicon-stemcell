@@ -1,5 +1,17 @@
 # Implementation diary
 
+### 8.0.4 — Started once, kept running
+
+Starting a `.silicon` silicon now leaves it kept by its service, and only one copy of it runs.
+
+- **One copy.** A run takes `run.lock` in the state folder (`flock`, with its pid) and holds it until the process ends. A second run says who holds it and exits 1. The lock is released by the update's `execv` and taken again by the new program.
+- **Hand-over.** `run` in `__main__.py` first calls `hand_over`: a plain `silicon run FILE` or `silicon connect FILE` that no supervisor started installs the service, waits up to a minute for the service's copy to log that it is running, prints what it logged, and exits 0. If that copy does not come up, or comes up without the token the file names, the service is removed and the silicon runs in the terminal as before. A silicon updating itself goes through the same path, so one left in a terminal or tmux moves to a service at its next update.
+- **Left alone.** The copy runs in place when it was asked to (`--foreground`, or `--port`, `--state`, `--omni`, `--tings`, `--once`, `--fake`), when there is no launchd or systemd user manager (a container), when a supervisor started it, or when the file has a real `id` and no `token` line. "A supervisor started it" means the process is the main process of a systemd unit (`/proc/PID/cgroup`, then `MainPID`), or on macOS the pid launchd lists for our label, or a parent of 1. A stray process in some unit's group (a shell from SSM) is not supervised.
+- **Take-over.** `silicon service install` starts the service first and stops the old copy last, because a silicon may run it on itself and die with the old copy: a systemd user unit that ran it is disabled with `disable --now`, anything else gets SIGTERM, and the service is started at once rather than at its next retry. A system unit is refused. Implicit starts never take a silicon from someone's own unit; they say how to move it.
+- `silicon_command` no longer falls back to a `silicon` found on `PATH`, which could be an older install. `systemctl --user` gets `XDG_RUNTIME_DIR=/run/user/UID` when a shell from sudo, cron or SSM lacks it.
+
+Tested for real on macOS 27 and Ubuntu 24.04 ARM64: start by hand, start again, a second copy, take-over from a copy in a terminal, the fallback when the service lacks the token (macOS), a hand-written `Restart=always` unit left alone, take-over from that unit from outside, and from a process inside that unit's group. Not tested: a system unit.
+
 ### 8.0.3 — A silicon that stays up
 
 A `.silicon` silicon now recovers on its own and can run as a service.

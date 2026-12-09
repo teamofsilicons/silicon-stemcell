@@ -265,9 +265,9 @@ def hand_over(rt, a):
     old = svc.running_copy(rt.state_dir)
     by = svc.kept_by(old, rt.path) if old else None
     if by and (by != "ours" or a.cmd == "run"):
-        print(f"{name} is already running (pid {old}), " + ("as a service" if by == "ours" else f"kept by {by}") +
-              f". See it with: silicon service status {a.file}" +
-              ("" if by == "ours" else f"\nMove it to its own service with: silicon service install {a.file}"))
+        print(f"{name} is already running (pid {old}), " +
+              (f"as a service. See it with: silicon service status {a.file}" if by == "ours" else
+               f"kept by {by}. Move it to its own service with: silicon service install {a.file}"))
         return 0
     mark = svc.log_mark(rt.path)
     if svc.service("install", rt.path, rt.state_dir):

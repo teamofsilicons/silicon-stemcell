@@ -81,7 +81,10 @@ def unit_of(file):
 
 
 def ctl(*args):
-    return subprocess.run(["launchctl", *args] if MAC else ["systemctl", "--user", *args], capture_output=True, text=True)
+    env, bus = None, f"/run/user/{os.getuid()}"             # a shell from sudo, cron or SSM lacks the way to the user manager
+    if not MAC and not os.environ.get("XDG_RUNTIME_DIR") and os.path.isdir(bus):
+        env = {**os.environ, "XDG_RUNTIME_DIR": bus}
+    return subprocess.run(["launchctl", *args] if MAC else ["systemctl", "--user", *args], capture_output=True, text=True, env=env)
 
 
 def supervisor():
@@ -127,8 +130,8 @@ def kept_by(pid, file):
     found, user = os.path.basename(group), "/user@" in os.path.dirname(group)
     if not found.endswith(".service"):
         return None
-    main = subprocess.run(["systemctl", *(["--user"] if user else []), "show", found, "-p", "MainPID", "--value"],
-                          capture_output=True, text=True).stdout.strip()
+    show = ("show", found, "-p", "MainPID", "--value")
+    main = (ctl(*show) if user else subprocess.run(["systemctl", *show], capture_output=True, text=True)).stdout.strip()
     if main != str(pid):
         return None                                         # a stray process in that unit's group, not what the unit runs
     return ("ours" if found == unit else found) if user else f"the system unit {found}"
@@ -212,7 +215,7 @@ def service(action, file, state_dir=None):
                 if not alive(old):
                     break
                 time.sleep(0.25)
-            ctl("kickstart", "-k", target) if MAC else ctl("restart", unit)     # now, not at its next retry
+            ctl("kickstart", target) if MAC else ctl("start", unit)             # now, not at its next retry
         return 0
     if not os.path.exists(path):
         print(f"No service is installed for {file}.")
