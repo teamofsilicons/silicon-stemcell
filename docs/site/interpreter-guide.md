@@ -848,6 +848,18 @@ The v0 interpreter is in `interpreter/` (see its README). (Draft: the command na
   shows what would be sent.
 - `silicon run classic.silicon`: runs it through omni.
 - `silicon models` / `silicon setup`: see and choose models (§6).
+- `silicon service install classic.silicon`: keeps it running with no terminal. It writes one service for
+  this file that runs `silicon run classic.silicon`, starts it at login, and starts it again after a crash.
+  `silicon service status classic.silicon` shows how it is doing and where its log is;
+  `silicon service uninstall classic.silicon` stops and removes it.
+  - macOS: a launchd agent in `~/Library/LaunchAgents`, log in `~/Library/Logs`.
+  - Linux: a systemd user unit in `~/.config/systemd/user`, log in the journal. It starts at boot only with
+    linger on (`sudo loginctl enable-linger <user>`, once); without it, at login.
+  - The token is never written into the service. A service does not see your terminal's environment, so
+    use a `token = ! command` line (§2) rather than `$SI_<NAME>_TOKEN`. The service's `PATH` is the one
+    of the terminal that installed it; install again after it changes.
+  - Each file path gets its own service, so several silicons can run on one device. Install again after
+    moving the file.
 
 ---
 

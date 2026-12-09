@@ -66,6 +66,8 @@ mod tests {
         assert!(for_dot_silicon(&args("connect desk.silicon")));
         assert!(for_dot_silicon(&args("init desk")));
         assert!(for_dot_silicon(&args("models desk.silicon set fast a/b")));
+        assert!(for_dot_silicon(&args("service install desk.silicon")));
+        assert!(!for_dot_silicon(&args("service install")));
         assert!(!for_dot_silicon(&args("connect silicon.yaml")));
         assert!(!for_dot_silicon(&args("ls")));
         assert!(!for_dot_silicon(&[]));
