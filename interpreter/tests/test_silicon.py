@@ -801,13 +801,107 @@ class Service(unittest.TestCase):
 
     def test_the_command_reaches_the_service(self):
         from silicon import __main__ as cli
-        seen, real = [], cli.service
-        cli.service = lambda action, file: seen.append((action, file)) or 0
+        seen, real = [], cli.svc.service
+        cli.svc.service = lambda action, file, state=None: seen.append((action, file)) or 0
         try:
             self.assertEqual(cli.main(["service", "status", "desk.silicon"]), 0)
         finally:
-            cli.service = real
+            cli.svc.service = real
         self.assertEqual(seen, [("status", os.path.abspath("desk.silicon"))])
+
+
+class OneCopy(Case):
+    """Only one copy of a silicon runs, and a copy started by hand hands over to its service."""
+    SOURCE = """
+        id = "si:t"
+        token = "t"
+        isi a:
+            dna = "be brief"
+        """
+
+    def args(self, **kw):
+        import argparse
+        base = dict(cmd="run", file="t.silicon", foreground=False, fake=False, once=False, tings=None, port=0, omni=None,
+                    state=None, wait=0)
+        return argparse.Namespace(**{**base, **kw})
+
+    def patched(self, **fakes):
+        from silicon import __main__ as cli
+        real = {name: getattr(cli.svc, name) for name in fakes}
+        for name, fake in fakes.items():
+            setattr(cli.svc, name, fake)
+        self.addCleanup(lambda: [setattr(cli.svc, name, fn) for name, fn in real.items()])
+        return cli
+
+    def said(self, fn):
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = fn()
+        return code, out.getvalue()
+
+    def test_a_second_copy_does_not_start(self):
+        import fcntl
+        from silicon import __main__ as cli
+        from silicon.service import running_copy
+        rt = self.inline(self.SOURCE)
+        self.assertIsNone(running_copy(self.dir))
+        with open(os.path.join(self.dir, "run.lock"), "w") as held:
+            held.write("4242")
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(running_copy(self.dir), 4242)
+            code, out = self.said(lambda: cli.run(rt, self.args(fake=True, once=True), print))
+            self.assertEqual(code, 1)
+            self.assertIn("already running (pid 4242)", out)
+        code, out = self.said(lambda: cli.run(self.inline(self.SOURCE, state=self.dir), self.args(fake=True, once=True), print))
+        self.assertEqual(code, 0)
+        with open(os.path.join(self.dir, "run.lock")) as lock:
+            self.assertEqual(lock.read(), str(os.getpid()))
+
+    def test_a_particular_run_or_a_supervised_one_stays_in_this_process(self):
+        rt, never = self.inline(self.SOURCE), lambda *a, **k: self.fail("must not reach the service")
+        cli = self.patched(supervisor=lambda: True, silicon_command=lambda: "/s", service=never, kept_by=never)
+        for kw in ({"foreground": True}, {"fake": True}, {"once": True}, {"port": 8000}, {"state": "/x"}, {"omni": "/o"}):
+            self.assertIsNone(cli.hand_over(rt, self.args(**kw)))
+        cli = self.patched(supervisor=lambda: False)                    # a container: nothing to keep a service
+        self.assertIsNone(cli.hand_over(rt, self.args()))
+        cli = self.patched(supervisor=lambda: True, kept_by=lambda pid, file: "mine.service")     # someone's own unit runs this
+        self.assertIsNone(cli.hand_over(rt, self.args()))
+        cli = self.patched(kept_by=lambda pid, file: None)
+        no_token = self.inline('id = "si:t"\nisi a:\n    dna = "x"\n')
+        code, out = self.said(lambda: cli.hand_over(no_token, self.args()))
+        self.assertIsNone(code)                                         # a service would run it signed out
+        self.assertIn("no `token` line", out)
+
+    def test_started_by_hand_it_becomes_a_service_or_stays_here_when_that_fails(self):
+        rt, calls = self.inline(self.SOURCE), []
+        up = "12:00:00 [start] token: found\nsi:t is running. Ctrl-C stops it.\n  isis     a\n"
+        cli = self.patched(supervisor=lambda: True, silicon_command=lambda: "/s", kept_by=lambda pid, file: None,
+                           running_copy=lambda d: None, log_mark=lambda f: 0, log_since=lambda f, m: up,
+                           service=lambda action, file, state=None: calls.append(action) or 0)
+        code, out = self.said(lambda: cli.hand_over(rt, self.args()))
+        self.assertEqual((code, calls), (0, ["install"]))
+        self.assertIn("`silicon service uninstall t.silicon` stops it.", out)
+
+        calls.clear()                                                   # the service's copy came up signed out: not the same run
+        self.patched(log_since=lambda f, m: up.replace("token: found", "token: none (anon, or not set)"))
+        code, out = self.said(lambda: cli.hand_over(rt, self.args()))
+        self.assertEqual((code, calls), (None, ["install", "uninstall"]))
+
+        calls.clear()                                                   # already a service: `run` leaves it, `connect` restarts it
+        self.patched(running_copy=lambda d: 77, kept_by=lambda pid, file: "ours" if pid == 77 else None, log_since=lambda f, m: up)
+        code, out = self.said(lambda: cli.hand_over(rt, self.args()))
+        self.assertEqual((code, calls), (0, []))
+        self.assertIn("already running (pid 77), as a service", out)
+        self.assertEqual(self.said(lambda: cli.hand_over(rt, self.args(cmd="connect")))[0], 0)
+        self.assertEqual(calls, ["install"])
+
+        calls.clear()                                                   # kept by someone's own unit: never taken from it unasked
+        self.patched(kept_by=lambda pid, file: "mine.service" if pid == 77 else None)
+        code, out = self.said(lambda: cli.hand_over(rt, self.args(cmd="connect")))
+        self.assertEqual((code, calls), (0, []))
+        self.assertIn("silicon service install t.silicon", out)
 
 
 if __name__ == "__main__":

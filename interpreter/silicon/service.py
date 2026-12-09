@@ -2,8 +2,11 @@
 
 One launchd agent (macOS) or systemd user unit (Linux) per file, running `silicon run FILE`: started at login
 (at boot on Linux with linger) and again after a crash. No token is written here; the run reads it as it always does.
+Starting a silicon by hand installs this too (hand_over in __main__), and only one copy of a silicon runs (run.lock).
 """
-import getpass, hashlib, os, plistlib, re, shutil, subprocess, sys, time
+import fcntl, getpass, hashlib, os, plistlib, re, shutil, signal, subprocess, sys, time
+
+MAC = sys.platform == "darwin"
 
 LABEL, UNIT = "com.teamofsilicons.silicon", "silicon"       # src/service.rs uses these for the silicon.yaml interpreter
 # What a supervisor does not pass on and the run reads: where things are. Never a token.
@@ -21,9 +24,9 @@ def silicon_command():
     try:
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[0]))), "PREFIX")) as f:
             return os.path.join(f.read().strip(), "bin", "silicon")
-    except OSError:
+    except OSError:                                         # never another install's silicon from PATH: it may be older
         beside = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "silicon")
-        return beside if os.path.isfile(beside) else shutil.which("silicon")
+        return beside if os.path.isfile(beside) else None
 
 
 def render_plist(name, argv, cwd, env, log):
@@ -66,38 +69,119 @@ def render_unit(argv, cwd, env):
             "WantedBy=default.target\n")
 
 
-def service(action, file):
-    """`file` is absolute. install expects a file that already passed `silicon check`."""
-    mac, home, name = sys.platform == "darwin", os.path.expanduser("~"), name_for(file)
-    if not mac and not shutil.which("systemctl"):
-        print(f"silicon service needs launchd (macOS) or systemd (Linux). Here, have your supervisor run: silicon run {file}")
+def unit_of(file):
+    """(name, file, log) of this silicon's service: the launchd label and plist, or the systemd user unit."""
+    home, name = os.path.expanduser("~"), name_for(file)
+    if MAC:
+        # shortcut: launchd appends to this log forever; rotate it (newsyslog) if a silicon logs enough to matter
+        return (f"{LABEL}.{name}", os.path.join(home, "Library", "LaunchAgents", f"{LABEL}.{name}.plist"),
+                os.path.join(home, "Library", "Logs", f"silicon-{name}.log"))
+    unit = f"{UNIT}-{name}.service"                         # under ~/.config: where the user manager looks, whatever XDG says
+    return unit, os.path.join(home, ".config", "systemd", "user", unit), f"journalctl --user -u {unit}"
+
+
+def ctl(*args):
+    env, bus = None, f"/run/user/{os.getuid()}"             # a shell from sudo, cron or SSM lacks the way to the user manager
+    if not MAC and not os.environ.get("XDG_RUNTIME_DIR") and os.path.isdir(bus):
+        env = {**os.environ, "XDG_RUNTIME_DIR": bus}
+    return subprocess.run(["launchctl", *args] if MAC else ["systemctl", "--user", *args], capture_output=True, text=True, env=env)
+
+
+def supervisor():
+    """Whether something here can keep a service: launchd, or a systemd user manager that answers."""
+    return MAC or bool(shutil.which("systemctl")) and ctl("show-environment").returncode == 0
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def running_copy(state_dir):
+    """The pid of the copy that holds this silicon's run.lock (taken by run in __main__), or None when none runs."""
+    try:
+        with open(os.path.join(state_dir, "run.lock"), "r+") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return None
+            except OSError:
+                return int(f.read().strip() or 0) or None
+    except (OSError, ValueError):
+        return None
+
+
+def kept_by(pid, file):
+    """Who keeps `pid` running: "ours" (this file's service), another supervisor's name, or None (started by hand)."""
+    unit = unit_of(file)[0]
+    if MAC:
+        if re.search(rf"^\tpid = {pid}$", ctl("print", f"gui/{os.getuid()}/{unit}").stdout, re.M):
+            return "ours"
+        # shortcut: a job of another launch agent and a nohup'd orphan look the same; both are left alone
+        parent = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        return "launchd" if parent == "1" else None
+    try:
+        with open(f"/proc/{pid}/cgroup") as f:
+            group = f.read().strip().splitlines()[-1].split(":", 2)[2]
+    except (OSError, IndexError):
+        return None
+    found, user = os.path.basename(group), "/user@" in os.path.dirname(group)
+    if not found.endswith(".service"):
+        return None
+    show = ("show", found, "-p", "MainPID", "--value")
+    main = (ctl(*show) if user else subprocess.run(["systemctl", *show], capture_output=True, text=True)).stdout.strip()
+    if main != str(pid):
+        return None                                         # a stray process in that unit's group, not what the unit runs
+    return ("ours" if found == unit else found) if user else f"the system unit {found}"
+
+
+def log_mark(file):
+    """Where the service's log ends now, for log_since."""
+    log = unit_of(file)[2]
+    return (os.path.getsize(log) if os.path.exists(log) else 0) if MAC else time.time()
+
+
+def log_since(file, mark):
+    unit, _, log = unit_of(file)
+    if not MAC:
+        return subprocess.run(["journalctl", "--user", "-u", unit, "--since", f"@{int(mark)}", "-o", "cat", "--no-pager"],
+                              capture_output=True, text=True).stdout
+    try:
+        with open(log) as f:
+            f.seek(mark)
+            return f.read()
+    except OSError:
+        return ""
+
+
+def service(action, file, state_dir=None):
+    """`file` is absolute. install expects a file that passed `silicon check`, and `state_dir` to find a running copy."""
+    unit, path, logs = unit_of(file)
+    log = logs                                              # on macOS the log is a file
+    target = f"gui/{os.getuid()}/{unit}"
+    if not supervisor():
+        print("silicon service needs launchd (macOS) or a systemd user manager (Linux), and none answers here. "
+              f"Have your own supervisor run: silicon run {file}")
         return 1
-    if mac:
-        unit, target = f"{LABEL}.{name}", f"gui/{os.getuid()}/{LABEL}.{name}"
-        path = os.path.join(home, "Library", "LaunchAgents", unit + ".plist")
-        # shortcut: launchd appends to this file forever; rotate it (newsyslog) if a silicon logs enough to matter
-        log = os.path.join(home, "Library", "Logs", f"silicon-{name}.log")
-        logs = log
-    else:
-        unit = f"{UNIT}-{name}.service"
-        path = os.path.join(home, ".config", "systemd", "user", unit)   # where the user manager looks, whatever XDG says
-        logs = f"journalctl --user -u {unit}"
-
-    def ctl(*args):
-        return subprocess.run(["launchctl" if mac else "systemctl", *([] if mac else ["--user"]), *args],
-                              capture_output=True, text=True)
-
     if action == "install":
         exe = silicon_command()
         if not exe:
-            print("The silicon command is not on PATH, so there is nothing for a service to run.")
+            print("This silicon was not put here by Silicon's installer or Silicon Apps, so there is no command for a service to run.")
+            return 1
+        old = running_copy(state_dir) if state_dir else None
+        by = kept_by(old, file) if old else None
+        if by and by.startswith("the system unit"):
+            print(f"{file} is running as {by} (pid {old}), which this command cannot stop. Disable that unit "
+                  "(sudo systemctl disable --now), then run this again.")
             return 1
         argv, cwd = [exe, "run", file], os.path.dirname(file)
         env = {"PATH": os.defpath, **{k: os.environ[k] for k in CARRIED if os.environ.get(k)}}
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
-            f.write(render_plist(name, argv, cwd, env, log) if mac else render_unit(argv, cwd, env))
-        if mac:
+            f.write(render_plist(name_for(file), argv, cwd, env, log) if MAC else render_unit(argv, cwd, env))
+        if MAC:
             os.makedirs(os.path.dirname(log), exist_ok=True)
             ctl("bootout", target)                          # an earlier install of this file; "not loaded" is fine
             for _ in range(10):                             # launchd may still be removing the earlier one
@@ -115,23 +199,37 @@ def service(action, file):
             return 1
         print(f"{file} now runs as a service: it starts at login and again after a crash.\n"
               f"  service  {path}\n  log      {logs}\n  remove   silicon service uninstall {file}")
-        if not mac and subprocess.run(["loginctl", "show-user", getpass.getuser(), "-p", "Linger", "--value"],
+        if not MAC and subprocess.run(["loginctl", "show-user", getpass.getuser(), "-p", "Linger", "--value"],
                                       capture_output=True, text=True).stdout.strip() != "yes":
             print(f"  To start at boot, not only when you log in, run once: sudo loginctl enable-linger {getpass.getuser()}")
+        if old and by != "ours" and alive(old):
+            print(f"Stopping the copy that was already running (pid {old}" + (f", kept by {by}" if by else "") + "); the service "
+                  "takes over." + (" If a launch agent of yours starts it again, remove that agent." if by == "launchd" else ""),
+                  flush=True)
+            # Last of all: when a silicon moves itself, this command is part of what stops here.
+            if by and by.endswith(".service"):
+                ctl("disable", "--now", by)
+            else:
+                os.kill(old, signal.SIGTERM)
+            for _ in range(40):
+                if not alive(old):
+                    break
+                time.sleep(0.25)
+            ctl("kickstart", target) if MAC else ctl("start", unit)             # now, not at its next retry
         return 0
     if not os.path.exists(path):
         print(f"No service is installed for {file}.")
         return 0 if action == "uninstall" else 1
     if action == "uninstall":
-        ctl("bootout", target) if mac else ctl("disable", "--now", unit)
+        ctl("bootout", target) if MAC else ctl("disable", "--now", unit)
         os.remove(path)
-        if not mac:
+        if not MAC:
             ctl("daemon-reload")
         print(f"Removed {path}. {file} no longer starts on its own.")
         return 0
-    done = ctl("print", target) if mac else ctl("status", unit, "--no-pager")
+    done = ctl("print", target) if MAC else ctl("status", unit, "--no-pager")
     print(f"service  {path}\nlog      {logs}")
-    if mac:                                                 # launchctl print says far more than anyone asked
+    if MAC:                                                 # launchctl print says far more than anyone asked
         shown = [line.strip() for line in done.stdout.splitlines() if re.match(r"\t(state|pid|last exit code|runs) = ", line)]
         print("\n".join(shown) if done.returncode == 0 else "not loaded: run `silicon service install` again")
         return done.returncode and 1

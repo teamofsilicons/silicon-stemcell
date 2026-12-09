@@ -1,6 +1,6 @@
 # NAME: answers every message it gets on Silicon DM, in direct chats and groups. Build on top of this.
 #
-#   silicon connect NAME.silicon      sign in, pick the model to start on, and run
+#   silicon connect NAME.silicon      sign in, pick the model to start on, and keep it running
 
 id    = "si:NAME"
 token = ! jq -r .stk ~/.config/silicon/si-NAME/credentials.json     # or leave this line out and set $SI_NAME_TOKEN

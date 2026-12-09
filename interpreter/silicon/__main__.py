@@ -7,18 +7,19 @@
   silicon test   FILE --ting dm.new by=c:ana message="hi" [--reply isi='{"k": 1}']
                                            run one ting with no models; shows what would be sent
   silicon init   NAME                      make NAME/ with a starting silicon that answers every DM
-  silicon connect FILE [--choose]          sign in, pick the model to start on, and run
-  silicon run    FILE [--port N] [--fake] [--tings FILE] [--once]
-                                           run for real, through omni, asking nothing
+  silicon connect FILE [--choose]          sign in, pick the model to start on, and keep it running as a service
+  silicon run    FILE                      start it, asking nothing: as a service too, unless a supervisor started this
+  silicon run    FILE --foreground [--port N] [--fake] [--tings FILE] [--once]
+                                           run it here, in this terminal (--port and the rest imply --foreground)
   silicon service install FILE             keep it running: start at login, restart after a crash
-  silicon service status|uninstall FILE    how that service is doing, or remove it
+  silicon service status|uninstall FILE    how that service is doing, or stop and remove it
 """
-import argparse, http.server, importlib.resources, json, os, re, stat, sys, threading, time, urllib.request
+import argparse, fcntl, http.server, importlib.resources, json, os, re, stat, sys, threading, time, urllib.request
 
 from .lang import SiliconError
 from .omni import FakeOmni, OmniClient, OmniError, ensure_omni
 from .runtime import CATEGORIES, Silicon
-from .service import service
+from . import service as svc
 
 
 def show_issues(issues):
@@ -248,9 +249,65 @@ def summary(rt, port):
     return "\n".join(lines)
 
 
+def hand_over(rt, a):
+    """A silicon someone starts by hand ends up kept by its service. The exit code, or None to run in this process:
+    asked to (--foreground, or a run with its own port, state, omni or tings), no supervisor here, started by a
+    supervisor already, or a service that would run signed out or did not come up."""
+    if a.foreground or a.fake or a.once or a.tings or a.port or a.omni or a.state:
+        return None
+    if not (svc.supervisor() and svc.silicon_command()) or svc.kept_by(os.getpid(), rt.path):
+        return None
+    name = rt.id or a.file
+    if "token" not in rt.main.env and rt.id not in ("", "anon"):
+        print(f"Running here, not as a service: {a.file} has no `token` line, and a service would not see this "
+              "terminal's token. Add a `token = ! command` line to have it kept running.")
+        return None
+    old = svc.running_copy(rt.state_dir)
+    by = svc.kept_by(old, rt.path) if old else None
+    if by and (by != "ours" or a.cmd == "run"):
+        print(f"{name} is already running (pid {old}), " +
+              (f"as a service. See it with: silicon service status {a.file}" if by == "ours" else
+               f"kept by {by}. Move it to its own service with: silicon service install {a.file}"))
+        return 0
+    mark = svc.log_mark(rt.path)
+    if svc.service("install", rt.path, rt.state_dir):
+        print("So it runs here instead.")
+        return None
+    said = ""
+    for _ in range(120):                                    # up to a minute for the service's copy to say it is up
+        said = svc.log_since(rt.path, mark)
+        if " is running." in said:
+            break
+        time.sleep(0.5)
+    if " is running." in said and not ("token: none" in said and "token" in rt.main.env):
+        print(said.strip().replace("Ctrl-C stops it.", f"`silicon service uninstall {a.file}` stops it."))
+        return 0
+    print(f"The service did not come up as it does here, so it is removed and {name} runs in this terminal. It said:\n"
+          + (said.strip() or "(nothing)"))
+    svc.service("uninstall", rt.path)
+    return None
+
+
 def run(rt, a, stamp):
-    port = serve(rt, a.port)
+    handed = hand_over(rt, a)
+    if handed is not None:
+        return handed
     os.makedirs(rt.state_dir, exist_ok=True)
+    lock = open(os.path.join(rt.state_dir, "run.lock"), "a+")   # held until this process ends: one copy per silicon
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.seek(0)
+        print(f"{rt.id or a.file} is already running (pid {lock.read().strip() or 'unknown'}), and only one copy can run. "
+              f"See it with: silicon service status {a.file}")
+        lock.close()
+        return 1
+    lock.seek(0)
+    lock.truncate()
+    lock.write(str(os.getpid()))
+    lock.flush()
+    rt.lock = lock
+    port = serve(rt, a.port)
     tell = os.path.join(rt.state_dir, "tell")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(tell, "w") as f:
@@ -274,16 +331,18 @@ def run(rt, a, stamp):
 
 
 def cmd_service(a):
-    file = os.path.abspath(a.file)
+    file, state = os.path.abspath(a.file), None
     if a.action == "install":
         rt = Silicon(file, dry=True)
+        home = rt.main.env.get("home")                      # a dry load keeps state beside the file; a run under `home`
+        state = os.path.join(str(home) if home else rt.main.dir, ".silicon", re.sub(r"[^\w.-]", "_", rt.id or "anon"))
         if show_issues(rt.check()):                         # a file with mistakes would only restart forever
             return 1
         if "token" not in rt.main.env and rt.id not in ("", "anon"):
             var = "SI_" + re.sub(r"\W", "_", rt.id.split(":")[-1]).upper() + "_TOKEN"
             print(f"Note: this file has no `token` line, and a service does not see this terminal's ${var}. "
                   "Add a `token = ! command` line, or the silicon runs signed out.")
-    return service(a.action, file)
+    return svc.service(a.action, file, state)
 
 
 def cmd_tell(a):
@@ -316,11 +375,13 @@ def main(argv=None):
     c.add_argument("--omni")
     c.add_argument("--state")
     c.add_argument("--choose", action="store_true")
+    c.add_argument("--foreground", action="store_true")
     c.set_defaults(tings=None, once=False, wait=0, fake=False)
     r = sub.add_parser("run")
     r.add_argument("file")
     r.add_argument("--port", type=int, default=0)
     r.add_argument("--fake", action="store_true")
+    r.add_argument("--foreground", action="store_true")
     r.add_argument("--omni")
     r.add_argument("--state")
     r.add_argument("--tings")
