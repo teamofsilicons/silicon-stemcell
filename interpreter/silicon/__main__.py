@@ -10,12 +10,15 @@
   silicon connect FILE [--choose]          sign in, pick the model to start on, and run
   silicon run    FILE [--port N] [--fake] [--tings FILE] [--once]
                                            run for real, through omni, asking nothing
+  silicon service install FILE             keep it running: start at login, restart after a crash
+  silicon service status|uninstall FILE    how that service is doing, or remove it
 """
 import argparse, http.server, importlib.resources, json, os, re, stat, sys, threading, time, urllib.request
 
 from .lang import SiliconError
 from .omni import FakeOmni, OmniClient, OmniError, ensure_omni
 from .runtime import CATEGORIES, Silicon
+from .service import service
 
 
 def show_issues(issues):
@@ -270,6 +273,19 @@ def run(rt, a, stamp):
     return 0
 
 
+def cmd_service(a):
+    file = os.path.abspath(a.file)
+    if a.action == "install":
+        rt = Silicon(file, dry=True)
+        if show_issues(rt.check()):                         # a file with mistakes would only restart forever
+            return 1
+        if "token" not in rt.main.env and rt.id not in ("", "anon"):
+            var = "SI_" + re.sub(r"\W", "_", rt.id.split(":")[-1]).upper() + "_TOKEN"
+            print(f"Note: this file has no `token` line, and a service does not see this terminal's ${var}. "
+                  "Add a `token = ! command` line, or the silicon runs signed out.")
+    return service(a.action, file)
+
+
 def cmd_tell(a):
     body = json.dumps({"from": a.frm, "to": a.to, "message": a.message, "session": a.session}).encode()
     with urllib.request.urlopen(urllib.request.Request(a.url + "/tell", body), timeout=40) as r:
@@ -310,6 +326,9 @@ def main(argv=None):
     r.add_argument("--tings")
     r.add_argument("--once", action="store_true")
     r.add_argument("--wait", type=float, default=60)
+    sv = sub.add_parser("service")
+    sv.add_argument("action", choices=["install", "uninstall", "status"])
+    sv.add_argument("file")
     tl = sub.add_parser("tell")
     tl.add_argument("url")
     tl.add_argument("frm")
@@ -319,7 +338,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         return {"check": cmd_check, "models": cmd_models, "setup": cmd_setup, "init": cmd_init, "connect": cmd_connect, "test": cmd_test, "run": cmd_run,
-                "tell": cmd_tell}[a.cmd](a)
+                "service": cmd_service, "tell": cmd_tell}[a.cmd](a)
     except (SiliconError, OmniError) as e:
         print(e)
         return 1

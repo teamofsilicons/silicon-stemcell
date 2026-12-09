@@ -1,5 +1,13 @@
 # Implementation diary
 
+### 8.0.3 — A silicon that stays up
+
+A `.silicon` silicon now recovers on its own and can run as a service.
+
+In the process: before each event the runtime checks its omni connection. If it dropped (an omni update, a dead daemon), it starts the installed daemon when none runs, connects again and asks for accounts and routing again; omni keeps sessions, so the same session ids carry on. While omni is away, sends fail and say why, and it is tried again every 30 seconds. The DM inbox starts again 30 seconds after it stops, after signing in to dm again.
+
+Around the process: `silicon service install FILE.silicon` writes one launchd agent (macOS) or systemd user unit (Linux) per file path that runs `silicon run FILE`, starts it at login (at boot on Linux with linger) and starts it again after a crash; `service status` and `service uninstall` take the same file. The command is in the Python interpreter (`interpreter/silicon/service.py`) and reaches it like every other `.silicon` command. `silicon service` without a `.silicon` file is still the `silicon.yaml` interpreter's service. The unit carries `PATH`, `OMNI_HOME`, `SILICON_HOME` and `SILICON_REGISTRY` from the terminal that installed it and never a token, so a service needs a `token = ! command` line. Tested with a real install, a `kill -9` and an uninstall on macOS 27 (launchd) and Ubuntu 24.04 ARM64 (systemd).
+
 ### 8.0.2 — Everything a silicon does, live
 
 A streaming silicon now also sends the track `events` (`application/json`), one object per line: every log line (`kind: log`) and every omni event of every isi session (`kind: omni`, with `session` as `isi:name` and the ACP `update`). `OmniClient.on_event` reports each `session/update` (reply and thought chunks, tool calls and their updates, plans) plus three of its own: `prompt` with the full text and files, `inject`, `cancel`, and `turn_end` with the stop reason. Strings over 8000 characters are cut, and an event over 200 KB is replaced by a stub. The text track `activity` is unchanged. Each track has its own `silicon-stream send`, queue and restart.

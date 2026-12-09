@@ -65,21 +65,41 @@ def ensure_omni(log):
 
 class OmniClient:
     on_event = None       # on_event(session_id, event): everything a turn does, for a live view (apps.start_stream)
+    alive = False         # False once the daemon goes away; the runtime then calls reconnect() before the next turn
 
     def __init__(self, path=None, log=print):
-        self.log = log
-        self.sock = socket.socket(socket.AF_UNIX)
-        try:
-            self.sock.connect(path or omni_socket())
-        except OSError as e:
-            raise OmniError(f"can't reach omni at {path or omni_socket()}: {e}. Start it with 'omni daemon'.")
-        self.file = self.sock.makefile("r", encoding="utf-8")
+        self.log, self.path = log, path
         self.lock, self.next_id = threading.Lock(), 0
         self.waiting = {}     # request id -> callback(result, error)
         self.text = {}        # session id -> reply text of the turn so far
-        threading.Thread(target=self._read, daemon=True).start()
-        self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {},
-                                 "clientInfo": {"name": "silicon", "version": "0"}})
+        self._connect()
+
+    def _connect(self):
+        path = self.path or omni_socket()
+        sock = socket.socket(socket.AF_UNIX)
+        try:
+            sock.connect(path)
+        except OSError as e:
+            sock.close()
+            raise OmniError(f"can't reach omni at {path}: {e}. Start it with 'omni daemon'.")
+        self.sock, self.file = sock, sock.makefile("r", encoding="utf-8")
+        threading.Thread(target=self._read, args=(self.file,), daemon=True).start()
+        self.alive = True
+        try:
+            self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {},
+                                     "clientInfo": {"name": "silicon", "version": "0"}})
+        except OmniError:
+            self.alive = False
+            raise
+
+    def reconnect(self):
+        """The daemon went away (omni was updated, or it died): start the installed one if none is running, and
+        connect to it. Omni keeps sessions on disk, so the same session ids carry on."""
+        self.file.close()
+        self.sock.close()
+        if not self.path:                                 # a socket named with --omni is somebody else's to start
+            ensure_omni(self.log)
+        self._connect()
 
     def _write(self, msg):
         with self.lock:
@@ -87,6 +107,8 @@ class OmniClient:
 
     def _request(self, method, params, callback):
         with self.lock:
+            if not self.alive:                            # nobody would answer, and the turn would wait forever
+                raise OmniError("omni closed the connection")
             self.next_id += 1
             rid = self.next_id
             self.waiting[rid] = callback
@@ -102,19 +124,25 @@ class OmniClient:
             raise OmniError(box["e"].get("message", str(box["e"])))
         return box["r"]
 
-    def _read(self):
-        for line in self.file:
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if "method" in msg:
-                self._incoming(msg)
-            elif callback := self.waiting.pop(msg.get("id"), None):
-                callback(msg.get("result"), msg.get("error"))
-        for callback in list(self.waiting.values()):      # the daemon went away
-            callback(None, {"message": "omni closed the connection"})
-        self.waiting.clear()
+    def _read(self, file):
+        try:
+            for line in file:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if "method" in msg:
+                    self._incoming(msg)
+                elif callback := self.waiting.pop(msg.get("id"), None):
+                    callback(msg.get("result"), msg.get("error"))
+        except (OSError, ValueError):                     # reset, or closed under us: the daemon went away too
+            pass
+        finally:
+            with self.lock:                               # marked dead before any turn hears, so the runtime reconnects first
+                self.alive = False
+                waiting, self.waiting = self.waiting, {}
+            for callback in waiting.values():
+                callback(None, {"message": "omni closed the connection"})
 
     def _emit(self, sid, event):
         if self.on_event:

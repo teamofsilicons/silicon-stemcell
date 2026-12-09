@@ -559,6 +559,110 @@ class DmInbox(unittest.TestCase):
         self.assertIsNone(dm_ting({**line, "message": {**line["message"], "deleted_at": "x"}}, "u-me"))
 
 
+    def test_the_inbox_starts_again_when_it_stops(self):
+        import threading, types
+        from silicon.apps import watch_dm
+        exe = os.path.join(tempfile.mkdtemp(prefix="silicon-bin-"), "dm")
+        with open(exe, "w") as f:                               # first run: one message, then it dies. Later runs stay up.
+            f.write(f"#!{sys.executable}\n" + textwrap.dedent('''
+                import json, os, sys, time
+                again = os.path.exists(sys.argv[0] + ".ran")
+                open(sys.argv[0] + ".ran", "w").close()
+                print(json.dumps({"type": "message", "event_id": "e2" if again else "e1",
+                                  "message": {"sender": {"id": "c:ada", "uuid": "u-ada"}, "message": "hi"}}), flush=True)
+                if again:
+                    time.sleep(600)
+                sys.exit(3)
+            '''))
+        os.chmod(exe, 0o755)
+        got, said, signed = [], [], []
+        rt = types.SimpleNamespace(children=[], feed=got.extend, log=lambda line, kind="": said.append(line))
+        threading.Thread(target=watch_dm, args=(rt, exe, tempfile.mkdtemp(), "u-me", lambda: signed.append(1), 0.05),
+                         daemon=True).start()
+        self.addCleanup(lambda: [p.kill() for p in rt.children])
+        for _ in range(200):
+            if len(got) == 2:
+                break
+            time.sleep(0.05)
+        self.assertEqual([t["id"] for t in got], ["e1", "e2"])
+        self.assertEqual(signed, [1])                                              # it signs in again before it retries
+        self.assertIn("dm inbox stopped (exit 3); starting it again in 0.05s", said)
+
+
+class OmniGoesAway(Case):
+    def daemon(self):
+        """A socket that answers every request with {}, and the connections it has accepted."""
+        import socket, threading
+        path = os.path.join(tempfile.mkdtemp(prefix="so-", dir="/tmp"), "o.sock")   # short: socket paths are limited
+        server, conns = socket.socket(socket.AF_UNIX), []
+        server.bind(path)
+        server.listen()
+        self.addCleanup(lambda: [s.close() for s in [server] + conns])
+
+        def answer(conn):
+            for line in conn.makefile("r"):
+                conn.sendall((json.dumps({"jsonrpc": "2.0", "id": json.loads(line)["id"], "result": {}}) + "\n").encode())
+
+        def accept():
+            while True:
+                try:
+                    conn = server.accept()[0]
+                except OSError:
+                    return
+                conns.append(conn)
+                threading.Thread(target=answer, args=(conn,), daemon=True).start()
+        threading.Thread(target=accept, daemon=True).start()
+        return path, conns
+
+    def test_the_client_connects_again(self):
+        import socket
+        from silicon.omni import OmniClient
+        path, conns = self.daemon()
+        client = OmniClient(path, log=lambda line: None)
+        ended = []
+        client._request("session/prompt", {}, lambda result, error: ended.append(error))   # a turn in flight
+        while len(ended) < 1:                                       # the fake daemon answers at once; wait for it
+            time.sleep(0.01)
+        client.waiting[99] = lambda result, error: ended.append(error)                     # and one it never answers
+        conns[0].shutdown(socket.SHUT_RDWR)
+        for _ in range(200):
+            if not client.alive:
+                break
+            time.sleep(0.01)
+        self.assertFalse(client.alive)
+        self.assertEqual(ended[1], {"message": "omni closed the connection"})      # the turn hears, it never hangs
+        with self.assertRaises(OmniError):
+            client.call("session/new", {})                                         # and nothing new waits on a dead socket
+        client.reconnect()
+        self.assertTrue(client.alive)
+        self.assertEqual(client.call("session/new", {}), {})
+
+    def test_the_runtime_reconnects_before_the_next_turn(self):
+        rt = self.inline('''
+            id = "si:t"
+            isi a:
+                model = fast
+            on ting.dm.new:
+                send(isi.a, ting.message)
+        ''')
+        seen, calls = [], self.omni.calls
+        rt.log_fn = seen.append
+        self.omni.alive = False
+        self.omni.reconnect = lambda: (calls.append(("reconnect",)), setattr(self.omni, "alive", True))
+        rt.ask_omni = lambda: calls.append(("ask",))                               # the accounts may have changed too
+        rt.feed([dm("c:ana", "hi")])
+        rt.drain()
+        self.assertEqual([c[0] for c in calls][:3], ["reconnect", "ask", "new"], seen)   # connected again, then the turn
+        self.assertTrue(any("connected to it again" in line for line in seen))
+
+        def down():
+            raise OmniError("the omni daemon did not start")
+        self.omni.alive, self.omni.reconnect = False, down
+        rt.feed([dm("c:ana", "one"), dm("c:ana", "two")])
+        rt.drain()
+        self.assertEqual(sum("is not back" in line for line in seen), 1)           # tried once, not at every event
+
+
 # A stand-in for the silicon-stream command: signed in as si:t, owns no room yet, and `send` copies stdin to a file.
 FAKE_STREAM = '''import json, sys
 out = sys.argv[0] + ".out"
@@ -664,6 +768,46 @@ class Boilerplate(Case):
         self.assertEqual(rt.usable_models(), ["opus", "sonnet"])                   # no account has fable or neon
         self.assertFalse(rt.send("helper", "hi", model="neon").ok)
         self.assertIn("Not available here: fable, neon", rt.dna(rt.isis["helper"]))
+
+
+class Service(unittest.TestCase):
+    def test_one_unit_per_file_that_runs_it_and_restarts_it(self):
+        import plistlib
+        from silicon.service import CARRIED, name_for, render_plist, render_unit
+        file = "/srv/my silicons/desk.silicon"
+        name = name_for(file)
+        self.assertRegex(name, r"^desk-[0-9a-f]{8}$")
+        self.assertEqual(name, name_for(file))
+        self.assertNotEqual(name, name_for("/srv/other/desk.silicon"))      # same file name, another silicon
+        argv, env = ["/opt/silicon/bin/silicon", "run", file], {"PATH": "/usr/bin:/bin", "OMNI_HOME": "/srv/omni 2"}
+
+        plist = plistlib.loads(render_plist(name, argv, "/srv/my silicons", env, "/tmp/desk.log").encode())
+        self.assertEqual(plist["Label"], "com.teamofsilicons.silicon." + name)
+        self.assertEqual(plist["ProgramArguments"], argv)
+        self.assertTrue(plist["RunAtLoad"])
+        self.assertEqual(plist["KeepAlive"], {"SuccessfulExit": False})     # again after a crash, not after a stop
+        self.assertEqual(plist["EnvironmentVariables"], env)                # and nothing else: no token
+
+        unit = render_unit(argv, "/srv/my silicons", env)
+        self.assertIn('ExecStart=/opt/silicon/bin/silicon run "/srv/my silicons/desk.silicon"\n', unit)
+        self.assertIn("WorkingDirectory=/srv/my silicons\n", unit)
+        self.assertIn("Environment=PATH=/usr/bin:/bin\n", unit)
+        self.assertIn("Restart=on-failure\n", unit)
+        self.assertIn("WantedBy=default.target\n", unit)
+        self.assertEqual([line for line in unit.splitlines() if line.startswith("Environment=")],
+                         ["Environment=PATH=/usr/bin:/bin", 'Environment="OMNI_HOME=/srv/omni 2"'])
+        self.assertNotIn("TOKEN", "".join(CARRIED))
+        self.assertIn("ExecStart=/s run /a/50%%/$$x.silicon\n", render_unit(["/s", "run", "/a/50%/$x.silicon"], "/a", {}))
+
+    def test_the_command_reaches_the_service(self):
+        from silicon import __main__ as cli
+        seen, real = [], cli.service
+        cli.service = lambda action, file: seen.append((action, file)) or 0
+        try:
+            self.assertEqual(cli.main(["service", "status", "desk.silicon"]), 0)
+        finally:
+            cli.service = real
+        self.assertEqual(seen, [("status", os.path.abspath("desk.silicon"))])
 
 
 if __name__ == "__main__":
