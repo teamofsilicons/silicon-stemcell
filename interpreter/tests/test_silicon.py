@@ -770,5 +770,43 @@ class Boilerplate(Case):
         self.assertIn("Not available here: fable, neon", rt.dna(rt.isis["helper"]))
 
 
+class Service(unittest.TestCase):
+    def test_one_unit_per_file_that_runs_it_and_restarts_it(self):
+        import plistlib
+        from silicon.service import name_for, render_plist, render_unit
+        file = "/srv/my silicons/desk.silicon"
+        name = name_for(file)
+        self.assertRegex(name, r"^desk-[0-9a-f]{8}$")
+        self.assertEqual(name, name_for(file))
+        self.assertNotEqual(name, name_for("/srv/other/desk.silicon"))      # same file name, another silicon
+        argv = ["/opt/silicon/bin/silicon", "run", file]
+
+        plist = plistlib.loads(render_plist(name, argv, "/srv/my silicons", "/usr/bin:/bin", "/tmp/desk.log").encode())
+        self.assertEqual(plist["Label"], "com.teamofsilicons.silicon." + name)
+        self.assertEqual(plist["ProgramArguments"], argv)
+        self.assertTrue(plist["RunAtLoad"])
+        self.assertEqual(plist["KeepAlive"], {"SuccessfulExit": False})     # again after a crash, not after a stop
+        self.assertEqual(plist["EnvironmentVariables"], {"PATH": "/usr/bin:/bin"})      # and nothing else: no token
+
+        unit = render_unit(argv, "/srv/my silicons", "/usr/bin:/bin")
+        self.assertIn('ExecStart=/opt/silicon/bin/silicon run "/srv/my silicons/desk.silicon"\n', unit)
+        self.assertIn("WorkingDirectory=/srv/my silicons\n", unit)
+        self.assertIn("Environment=PATH=/usr/bin:/bin\n", unit)
+        self.assertIn("Restart=on-failure\n", unit)
+        self.assertIn("WantedBy=default.target\n", unit)
+        self.assertEqual([line for line in unit.splitlines() if line.startswith("Environment=")], ["Environment=PATH=/usr/bin:/bin"])
+        self.assertIn("ExecStart=/s run /a/50%%/$$x.silicon\n", render_unit(["/s", "run", "/a/50%/$x.silicon"], "/a", "/bin"))
+
+    def test_the_command_reaches_the_service(self):
+        from silicon import __main__ as cli
+        seen, real = [], cli.service
+        cli.service = lambda action, file: seen.append((action, file)) or 0
+        try:
+            self.assertEqual(cli.main(["service", "status", "desk.silicon"]), 0)
+        finally:
+            cli.service = real
+        self.assertEqual(seen, [("status", os.path.abspath("desk.silicon"))])
+
+
 if __name__ == "__main__":
     unittest.main()
