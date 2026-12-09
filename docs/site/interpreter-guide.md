@@ -852,12 +852,26 @@ The v0 interpreter is in `interpreter/` (see its README). (Draft: the command na
 - `silicon check classic.silicon`: finds mistakes without running anything.
 - `silicon test classic.silicon --ting dm.new by=c:ana message="hi"`: runs handlers with no models and
   shows what would be sent.
-- `silicon run classic.silicon`: runs it through omni.
+- `silicon run classic.silicon`: starts it through omni. Started by hand it is handed to a service (below);
+  `--foreground` keeps it in this terminal, and so do `--port`, `--state`, `--omni`, `--tings`, `--once` and
+  `--fake`.
 - `silicon models` / `silicon setup`: see and choose models (§6).
-- `silicon service install classic.silicon`: keeps it running with no terminal. It writes one service for
-  this file that runs `silicon run classic.silicon`, starts it at login, and starts it again after a crash.
-  `silicon service status classic.silicon` shows how it is doing and where its log is;
-  `silicon service uninstall classic.silicon` stops and removes it.
+- **Kept running.** Every start by hand (`silicon connect`, `silicon run`) ends with the silicon kept by a
+  service of its own: one service per file that runs `silicon run classic.silicon`, starts it at login, and
+  starts it again after a crash. `silicon service status classic.silicon` shows how it is doing and where its
+  log is; `silicon service uninstall classic.silicon` stops and removes it; `silicon service install
+  classic.silicon` installs it directly.
+  - Only one copy of a silicon runs: a run holds `run.lock` in the state folder, and a second one says who
+    holds it and exits.
+  - The start waits up to a minute for the service's copy to say it is running. If it does not, or it comes
+    up signed out when the file has a `token` line, the service is removed and the silicon runs in the
+    terminal as before.
+  - A copy that a supervisor started stays as it is: the service's own copy, and one that your own systemd
+    unit or launch agent runs. A file with no `token` line (and a real `id`) also runs in the terminal,
+    because a service would not see the terminal's token.
+  - `silicon service install` takes over from a copy that is already running: it starts the service, then
+    stops the old copy, and when a systemd user unit of yours ran it, disables that unit. A silicon can run
+    this on itself. A system unit is refused; disable it first.
   - macOS: a launchd agent in `~/Library/LaunchAgents`, log in `~/Library/Logs`.
   - Linux: a systemd user unit in `~/.config/systemd/user`, log in the journal. It starts at boot only with
     linger on (`sudo loginctl enable-linger <user>`, once); without it, at login.

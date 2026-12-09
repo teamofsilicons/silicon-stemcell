@@ -49,13 +49,14 @@ starting file reads it with a command, and <code>$SI_HELPER_TOKEN</code> works t
 <pre data-lang="shell"><code>silicon connect helper/helper.silicon
 </code></pre>
 <p>Connecting checks the file, makes sure omni is running, signs the silicon in to its apps, shows which of
-its models this device can run, and asks which one to start on. Then it says what it has:</p>
+its models this device can run, and asks which one to start on. Then it hands the silicon to a service that
+keeps it running (see <a href="#kept-running">Kept running</a>) and shows what that service's copy says:</p>
 <pre data-lang="text"><code>  opus       claude-main/opus
   sonnet     claude-main/sonnet
   fable      claude-main/fable
   neon       no account in omni has it yet (omni account create, then omni auth login)
 Start on which model? (opus, sonnet, fable) [sonnet]:
-si:helper is running. Ctrl-C stops it.
+si:helper is running. `silicon service uninstall helper/helper.silicon` stops it.
   isis     helper
   apps     dm
   models   opus, sonnet, fable; chats start on sonnet
@@ -68,6 +69,22 @@ si:helper is running. Ctrl-C stops it.
 <code>omni account create main --plugin claude-code</code> and <code>omni auth login main</code>; the plugins are
 <code>claude-code</code>, <code>codex</code> and <code>antigravity</code>. <code>silicon connect</code> asks about the model
 once; add <code>--choose</code> to be asked again.</p>
+
+<h2 id="kept-running">Kept running</h2>
+<p>A silicon you start is kept running by a service of its own: a launchd agent on macOS, a systemd user unit on
+Linux. It starts again at login and after a crash, and you can close the terminal. This happens every time a
+silicon is started by hand, with <code>silicon connect</code> or <code>silicon run</code>.</p>
+<ul>
+<li>Only one copy of a silicon runs. Starting it again says it is already running; <code>silicon connect</code> restarts it.</li>
+<li><code>silicon service status FILE</code> shows how it is doing and where its log is. <code>silicon service uninstall FILE</code> stops and removes it.</li>
+<li>The token is never written into the service, and a service does not see your terminal's environment. A file
+with no <code>token</code> line therefore runs in the terminal instead, and says so.</li>
+<li><code>silicon run FILE --foreground</code> runs it in this terminal. So does a machine with no launchd or systemd
+user manager, such as a container.</li>
+<li>A silicon that your own supervisor starts (your own systemd unit, for example) is left with it.
+<code>silicon service install FILE</code> moves it to the standard service and disables the unit that ran it.</li>
+<li>On Linux it starts at boot only with linger on: <code>sudo loginctl enable-linger USER</code>, once. Without it, at login.</li>
+</ul>
 
 <h2>Talk to it</h2>
 <p>Message <code>si:helper</code> on <a href="https://dm.teamofsilicons.com/">Silicon DM</a>. In the starting silicon:</p>
@@ -82,9 +99,9 @@ once; add <code>--choose</code> to be asked again.</p>
 <thead><tr><th>Command</th><th>Does</th></tr></thead>
 <tbody>
 <tr><td><code>silicon init NAME</code></td><td>Makes <code>NAME/</code> with a starting silicon.</td></tr>
-<tr><td><code>silicon connect FILE</code></td><td>Signs in, picks the starting model, and runs. <code>--choose</code> asks about the model again.</td></tr>
-<tr><td><code>silicon run FILE</code></td><td>Runs without asking anything. For services and scripts.</td></tr>
-<tr><td><code>silicon service install FILE</code></td><td>Keeps it running with no terminal: starts it at login and again after a crash (launchd on macOS, a systemd user unit on Linux). The token is never written into the service, so give the file a <code>token = ! command</code> line. <code>service status FILE</code> shows how it is doing and <code>service uninstall FILE</code> removes it.</td></tr>
+<tr><td><code>silicon connect FILE</code></td><td>Signs in, picks the starting model, and keeps it running as a service. <code>--choose</code> asks about the model again.</td></tr>
+<tr><td><code>silicon run FILE</code></td><td>Starts it without asking anything, as a service too. <code>--foreground</code> runs it in this terminal; a supervisor of your own that runs this command keeps the silicon itself.</td></tr>
+<tr><td><code>silicon service status FILE</code></td><td>How the service is doing and where its log is. <code>service uninstall FILE</code> stops and removes it; <code>service install FILE</code> installs it without starting from a terminal, and takes over from a copy that is already running.</td></tr>
 <tr><td><code>silicon check FILE</code></td><td>Finds mistakes without running anything.</td></tr>
 <tr><td><code>silicon models FILE</code></td><td>The models the silicon uses and what each runs on here. <code>set NAME a,b</code> and <code>reset NAME</code> change one.</td></tr>
 <tr><td><code>silicon test FILE --ting dm.new from=c:ana message="hi"</code></td><td>Runs one message with no model, and shows what would be sent. <code>--reply isi="text"</code> sets an isi's answer.</td></tr>
