@@ -70,6 +70,7 @@ class Silicon:
         self.tell_cmd = "silicon tell"
         self.resolver, self.routes, self.accounts = None, {}, []   # omni's own routing, once a real run has it
         self.signed_in, self.children = [], []              # apps signed in as this silicon; processes to stop with it
+        self._omni_retry = 0                                # when a dead omni may be tried again (time.monotonic)
         self.program = self._stamp()
         self.app_home = ""                                  # where apps keep this silicon's sign-in, once connected
         self.stream_url = ""                                # where people watch this silicon, once it streams
@@ -899,7 +900,22 @@ class Silicon:
         finally:
             self._failing = False
 
+    def check_omni(self, retry=30):
+        """The omni daemon went away (omni was updated, or it died): connect again before the next turn, starting
+        the daemon if none runs. Until that works, sends fail and say why; it is tried again every `retry` seconds."""
+        if getattr(self.omni, "alive", True) or time.monotonic() < self._omni_retry:
+            return
+        self._omni_retry = time.monotonic() + retry
+        try:
+            self.omni.reconnect()
+        except (OmniError, OSError) as e:
+            return self.log(f"omni went away and is not back: {e}; trying again in {retry}s", kind="error")
+        self._omni_retry = 0
+        self.log("omni went away; connected to it again", kind="start")
+        self.ask_omni()                                     # an updated omni may route differently
+
     def step(self, ev):
+        self.check_omni()
         kind = ev[0]
         if kind == "tings":
             tings = [self.make_ting(t) for t in ev[1]]

@@ -49,7 +49,8 @@ def connect(rt, token):
             continue
         signed_in.append(app)
         if app == "dm":
-            threading.Thread(target=watch_dm, args=(rt, exe, home, status.get("uuid")), daemon=True).start()
+            again = lambda exe=exe: _sign_in(rt, exe, "dm", accounts, home)
+            threading.Thread(target=watch_dm, args=(rt, exe, home, status.get("uuid"), again), daemon=True).start()
     rt.log(f"signed in as {rt.id}; apps: {', '.join(signed_in) or 'none'}", kind="start")
     viewers = [str(v) for v in rt.as_list(rt.main.env.get("stream"))]
     if viewers:
@@ -192,18 +193,25 @@ def dm_ting(line, me):
     return {"type": "dm.msg.received", "id": line.get("event_id", ""), "data": data}
 
 
-def watch_dm(rt, exe, home, me):
-    p = subprocess.Popen([exe, "inbox", "--watch", "--mark-delivered", "--json"], stdout=subprocess.PIPE, text=True,
-                         stderr=subprocess.DEVNULL, env={**os.environ, "SILICON_HOME": home})
-    rt.children.append(p)
-    atexit.register(p.terminate)                            # the inbox must not outlive the silicon
-    seen = set()
-    for raw in p.stdout:
-        try:
-            ting = dm_ting(json.loads(raw), me)
-        except ValueError:
-            continue
-        if ting and ting["id"] not in seen:                 # the feed is at-least-once
-            seen.add(ting["id"])
-            rt.feed([ting])
-    rt.log("dm inbox stopped; restart the silicon to receive again", kind="error")
+def watch_dm(rt, exe, home, me, sign_in=lambda: None, retry=30):
+    """Feeds `dm inbox --watch` to the silicon as tings. When the inbox ends (network, sign-in, an update of dm), it
+    starts again after `retry` seconds. DM keeps the cursor, so messages sent meanwhile arrive then."""
+    seen, now = set(), []
+    atexit.register(lambda: [p.terminate() for p in now])   # the inbox must not outlive the silicon
+    while True:
+        with subprocess.Popen([exe, "inbox", "--watch", "--mark-delivered", "--json"], stdout=subprocess.PIPE, text=True,
+                              stderr=subprocess.DEVNULL, env={**os.environ, "SILICON_HOME": home}) as p:
+            now[:] = [p]
+            rt.children.append(p)
+            for raw in p.stdout:
+                try:
+                    ting = dm_ting(json.loads(raw), me)
+                except ValueError:
+                    continue
+                if ting and ting["id"] not in seen:         # the feed is at-least-once
+                    seen.add(ting["id"])
+                    rt.feed([ting])
+        rt.children.remove(p)
+        rt.log(f"dm inbox stopped (exit {p.returncode}); starting it again in {retry}s", kind="warning")
+        time.sleep(retry)
+        sign_in()
