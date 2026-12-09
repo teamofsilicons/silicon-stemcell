@@ -84,6 +84,7 @@ once; add <code>--choose</code> to be asked again.</p>
 <tr><td><code>silicon init NAME</code></td><td>Makes <code>NAME/</code> with a starting silicon.</td></tr>
 <tr><td><code>silicon connect FILE</code></td><td>Signs in, picks the starting model, and runs. <code>--choose</code> asks about the model again.</td></tr>
 <tr><td><code>silicon run FILE</code></td><td>Runs without asking anything. For services and scripts.</td></tr>
+<tr><td><code>silicon service install FILE</code></td><td>Keeps it running with no terminal: starts it at login and again after a crash (launchd on macOS, a systemd user unit on Linux). The token is never written into the service, so give the file a <code>token = ! command</code> line. <code>service status FILE</code> shows how it is doing and <code>service uninstall FILE</code> removes it.</td></tr>
 <tr><td><code>silicon check FILE</code></td><td>Finds mistakes without running anything.</td></tr>
 <tr><td><code>silicon models FILE</code></td><td>The models the silicon uses and what each runs on here. <code>set NAME a,b</code> and <code>reset NAME</code> change one.</td></tr>
 <tr><td><code>silicon test FILE --ting dm.new from=c:ana message="hi"</code></td><td>Runs one message with no model, and shows what would be sent. <code>--reply isi="text"</code> sets an isi's answer.</td></tr>
