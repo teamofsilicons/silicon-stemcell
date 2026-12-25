@@ -1,5 +1,5 @@
 param(
-    [string]$Version = 'v8.0.6',
+    [string]$Version = 'v8.0.7',
     [string]$Prefix = (Join-Path $env:LOCALAPPDATA 'Silicon'),
     [string]$PayloadRoot,
     [switch]$NoPath,

@@ -143,14 +143,18 @@ def doing(update):
     return TOOLS.get(tool, "Calling a tool")
 
 
-def start_activity(rt, accounts, home):
-    """The public room, open to every signed-in account: only that the silicon is at work, in the phrases of `doing`."""
-    try:
-        opened = open_room(rt, accounts, home, f"{rt.id} activity", "everyone")
-    except (OSError, subprocess.SubprocessError) as e:
-        return rt.log(f"public activity not started: {e}", kind="warning")
-    if not opened:
-        return
+def start_activity(rt, accounts, home, wait=30):
+    """The public room, open to every signed-in account: only that the silicon is at work, in the phrases of `doing`.
+    Tries until it opens: silicons that update together all install silicon-stream, and Apps lets only one do it."""
+    while True:
+        try:
+            opened = open_room(rt, accounts, home, f"{rt.id} activity", "everyone")
+        except (OSError, subprocess.SubprocessError) as e:
+            opened = rt.log(f"public activity not started: {e}", kind="warning")
+        if opened:
+            break
+        time.sleep(wait)
+        wait = min(wait * 2, 3600)
     exe, room = opened
     lines, last, private = queue.Queue(100), {}, rt.omni.on_event
 
