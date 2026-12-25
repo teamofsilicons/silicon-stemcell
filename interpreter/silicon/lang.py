@@ -69,7 +69,8 @@ def _scan(line, depth, triple):
 
 # ---------- tokens ----------
 
-UNITS = {"s": 1 / 60, "sec": 1 / 60, "min": 1, "m": 1, "h": 60, "d": 1440}      # min is how to write it; m is the old way
+UNITS = {"s": 1 / 60, "m": 1, "h": 60, "d": 1440}      # every unit of time, in minutes
+OLD_UNITS = {"sec": "s", "min": "m"}                    # older files write these: they still work, with a warning
 COUNTS = ("messages", "message", "msgs")
 PATH = re.compile(r"[A-Za-z_~.][\w.\-:@~]*(?:/[\w.\-:@~<>=*]+)+/?")
 REGID = re.compile(r"[ifgs]:[A-Za-z][\w.\-]*(?:@[\w.\-]+)?")
@@ -81,12 +82,36 @@ OPS = ["==", "!=", "<=", ">=", "+=", "-=", "(", ")", "[", "]", "{", "}", ",", ":
 ESC = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "'": "'", "\n": ""}
 
 
+class OldTime(float):
+    """A time written with an old unit: its minutes, how it was written, how to write it now, and its line."""
+
+
+def old_times(tree):
+    """Every time in a tree that was written with an old unit."""
+    if isinstance(tree, OldTime):
+        yield tree
+    elif isinstance(tree, (tuple, list, dict)):
+        for part in tree.values() if isinstance(tree, dict) else tree:
+            yield from old_times(part)
+
+
+def _time(m, line):
+    """The minutes in 5m, or None for a unit that is not a time."""
+    n, unit = m.groups()
+    if unit in UNITS:
+        return float(n) * UNITS[unit]
+    if unit in OLD_UNITS:
+        t = OldTime(float(n) * UNITS[OLD_UNITS[unit]])
+        t.written, t.now, t.line = m.group(0), n + OLD_UNITS[unit], line
+        return t
+
+
 def unescape(s):
     return re.sub(r"\\(.)", lambda m: ESC.get(m.group(1), m.group(0)), s, flags=re.S)
 
 
-def tokenize(text, code):
-    """code=True inside handlers and functions: words are plain identifiers, so a-b is a minus."""
+def tokenize(text, code, line=0):
+    """text starts on this line of the file. code=True inside handlers and functions: words are plain identifiers, so a-b is a minus."""
     toks, i, depth = [], 0, 0
     while i < len(text):
         c = text[i]
@@ -105,7 +130,7 @@ def tokenize(text, code):
                     raise SiliconError("text is never closed")
                 j += 2 if text[j] == "\\" else 1
             body = text[q0 + len(q):j]
-            toks.append(("fstr", _fparts(body)) if f else ("str", unescape(body)))
+            toks.append(("fstr", _fparts(body, line + text.count("\n", 0, i))) if f else ("str", unescape(body)))
             i = j + len(q)
         elif c == "!" and text[i + 1:i + 2] != "=" and (not toks or toks[-1] in
                                                          (("op", "="), ("op", "["), ("op", ","), ("op", "("))):
@@ -133,12 +158,13 @@ def tokenize(text, code):
             n = int(n) if n == int(n) else n
             if not unit:
                 toks.append(("num", n))
-            elif unit in UNITS:
-                toks.append(("dur", n * UNITS[unit]))
+            elif (t := _time(m, line + text.count("\n", 0, i))) is not None:
+                toks.append(("dur", t))
             elif unit in COUNTS:
                 toks.append(("count", n))
             else:
-                raise SiliconError(f"unknown unit '{unit}' in {m.group(0)}")
+                more = f". For months, write days, such as {n * 30:g}d" if unit in ("mo", "month", "months") else ""
+                raise SiliconError(f"unknown unit '{unit}' in {m.group(0)}. The units of time are s, m, h and d{more}")
             i = m.end()
         elif (m := REGID.match(text, i)) and not (toks and toks[-1] == ("op", ".")):
             toks.append(("bare", m.group(0)))
@@ -165,7 +191,7 @@ def _division(word):
     return len(parts) == 2 and any(p.replace(".", "").isdigit() for p in parts)
 
 
-def _fparts(body):
+def _fparts(body, line=0):
     """f-string body -> list of text and expression trees."""
     parts, buf, i = [], "", 0
     while i < len(body):
@@ -185,7 +211,7 @@ def _fparts(body):
                 j += 1
             if j >= len(body):
                 raise SiliconError("{ is never closed in an f-string")
-            parts += [unescape(buf), Parser(tokenize(body[i + 1:j], True)).whole()]
+            parts += [unescape(buf), Parser(tokenize(body[i + 1:j], True, line + body.count("\n", 0, i))).whole()]
             buf, i = "", j + 1
         else:
             buf, i = buf + c, i + 1
@@ -409,7 +435,7 @@ def _stmt(lines, i, code, file):
             k = k.group(1) if k else None
             if k not in ("if", "elif", "else") or (k == "if" and arms):
                 break
-            head, rest = _split_colon(tokenize(lines[i][1], code))
+            head, rest = _split_colon(tokenize(lines[i][1], code, lines[i][2]))
             body, j = _body(lines, i, code, file, rest)
             if k == "else":
                 orelse, i = body, j
@@ -418,7 +444,7 @@ def _stmt(lines, i, code, file):
             i = j
         return ("if", arms, orelse, no), i
     if kw == "for" and code:
-        head, rest = _split_colon(tokenize(text, code))
+        head, rest = _split_colon(tokenize(text, code, no))
         k = head.index(("name", "in"))
         targets = [t[1] for t in head[1:k] if t[0] == "name"]
         body, j = _body(lines, i, code, file, rest)
@@ -428,15 +454,15 @@ def _stmt(lines, i, code, file):
             src, names = text[5:].split(" import ", 1)
             names = [n.strip() for n in names.split("#")[0].split(",") if n.strip()]
             return ("import", src.strip(), names, no), i + 1
-        return _simple(Parser(tokenize(text, code)), no, code), i + 1
+        return _simple(Parser(tokenize(text, code, no)), no, code), i + 1
     if kw == "def":
-        head, rest = _split_colon(tokenize(text, True))
+        head, rest = _split_colon(tokenize(text, True, no))
         p = Parser(head[2:])
         p.need("(")
         body, j = _body(lines, i, True, file, rest)
         return ("def", head[1][1], _params(p), body, no), j
     if kw == "on":
-        head, rest = _split_colon(tokenize(text, True))
+        head, rest = _split_colon(tokenize(text, True, no))
         body, j = _body(lines, i, True, file, rest)
         return ("on", _event(head[1:]), body, no), j
     if kw == "models":
@@ -508,13 +534,14 @@ def _isi(lines, i, file):
     if not m:
         raise SiliconError("an isi line is 'isi name:', 'isi name(...)' or 'isi alias = name(...)'")
     alias, name, parens = m.groups()
+    at = no + head.count("\n", 0, max(m.start(3), 0))
     if colon:
-        params = _params(Parser(tokenize(parens[1:], False))) if parens else None
+        params = _params(Parser(tokenize(parens[1:], False, at))) if parens else None
         body, j = _body(lines, i, False, file)
         return ("isidef", name, params, body, no), j
     args = {}
     if parens:
-        p = Parser(tokenize(parens, False))
+        p = Parser(tokenize(parens, False, at))
         p.need("(")
         pos, args = p.args()
         if pos:

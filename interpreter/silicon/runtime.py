@@ -1,7 +1,7 @@
 """Loads a .silicon file and runs it: evaluator, isis, sessions, events, timers."""
 import ast, datetime, importlib.util, json, os, queue, re, shutil, subprocess, sys, time
 
-from .lang import ISI_SETTINGS, SiliconError, parse
+from .lang import ISI_SETTINGS, SiliconError, old_times, parse
 from .omni import FakeOmni, OmniError
 from .values import (EMPTY, SKIP, Address, Bare, Count, Dest, Duration, Obj, SessionRef, Shell, Ting, deep,
                      result, text)
@@ -136,6 +136,8 @@ class Silicon:
         mod.main = main
         with open(path) as f:
             tree = parse(f.read(), path)
+        for t in old_times(tree):
+            self.issue("warning", f"{t.written} still works, but {t.now} is how to write it now", t.line, path)
         try:
             self.run_body(tree, Frame(mod))
         except SiliconError as e:
@@ -257,7 +259,7 @@ class Silicon:
         if isinstance(v, (int, float)) and not isinstance(v, (bool, Duration, Count)):
             n = text(v)
             self.issue("warning", f"{what} {n} has no unit, so it means {n} minute{'' if v == 1 else 's'}. "
-                       f"Write {n}min to make that clear", line, file)
+                       f"Write {n}m to make that clear", line, file)
 
     def _suggest(self, word, options):
         import difflib
@@ -898,7 +900,7 @@ class Silicon:
     def run_handler(self, h, values, session=None):
         kind, what = h["event"]
         name = {"ting": f"ting.{what}", "isi": "isi." + ".".join(what) if kind == "isi" else "", "tings": "tings",
-                "every": f"every {text(what)}min", "schedule": f"schedule(\"{what}\")", "runtime": str(what)}[kind]
+                "every": f"every {text(what)}m", "schedule": f"schedule(\"{what}\")", "runtime": str(what)}[kind]
         self.log(f"on {name}", kind="event")
         self.ctx_session = session or None
         try:

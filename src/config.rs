@@ -1181,7 +1181,7 @@ fn interval(value: &Yaml, path: &str, warnings: &mut Vec<String>) -> Result<()> 
             }
             Ok(())
         }
-        _ => bail!("{path} must be a positive interval of at most ten years, e.g. 30min, or an expression, found {source:?}"),
+        _ => bail!("{path} must be a positive interval of at most ten years, e.g. 30m, or an expression, found {source:?}"),
     }
 }
 
@@ -1818,6 +1818,21 @@ mod retired_reporting_tests {
     use super::*;
 
     #[test]
+    fn intervals_accept_every_way_to_write_minutes() {
+        for good in ["10s", "30m", "2h", "30min", "30"] {
+            let mut warnings = Vec::new();
+            interval(&Yaml::from(good), "next", &mut warnings).unwrap();
+            assert!(warnings.is_empty(), "{good}: {warnings:?}");
+        }
+        for bad in ["1mo", "0m", "-5m", "m", "soon"] {
+            assert!(
+                interval(&Yaml::from(bad), "next", &mut Vec::new()).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn legacy_space_station_expressions_are_ignored() {
         let home = std::env::temp_dir().join(format!("silicon-config-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&home).unwrap();
@@ -1840,7 +1855,7 @@ isi:
     session_type: persistent
     dna:
       assemble: []
-      next_refresh: 30min
+      next_refresh: 30m
 access:
   main: []
 flow: []

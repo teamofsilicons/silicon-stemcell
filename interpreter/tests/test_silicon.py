@@ -473,7 +473,7 @@ class Desk(Case):
 
 
 class Durations(Case):
-    """5min is how to write minutes. 5m and a plain 5 are older files, and must keep working."""
+    """The units are s, m, h and d. Older files write 5, 5min or 5sec, and must keep working."""
     PLACES = {"on every": "id = \"si:t\"\non every {}:\n    pass\n",
               "heartbeat": "id = \"si:t\"\nisi a:\n    model = fast\n    heartbeat = {}, \"hi\"\n",
               "new_session": "id = \"si:t\"\nisi a:\n    model = fast\n    new_session = {} and 3messages, \"save\"\n",
@@ -487,12 +487,15 @@ class Durations(Case):
 
     def test_every_way_to_write_a_time_works_everywhere(self):
         for place, source in self.PLACES.items():
-            for written, minutes in (("5min", 5), ("5m", 5), ("5", 5), ("2.5min", 2.5), ("30s", 0.5), ("2h", 120), ("1d", 1440)):
+            for written, minutes in (("30s", 0.5), ("5m", 5), ("2.5m", 2.5), ("2h", 120), ("1d", 1440), ("30d", 43200)):
+                rt = self.inline(source.format(written))
+                self.assertEqual((self.read(rt, place), rt.check()), (minutes, []), (place, written))
+            for written, minutes, now in (("5", 5, "5m"), ("5min", 5, "5m"), ("2.5min", 2.5, "2.5m"), ("30sec", 0.5, "30s")):
                 rt = self.inline(source.format(written))
                 self.assertEqual(self.read(rt, place), minutes, (place, written))
-                said = [i for i in rt.check() if "no unit" in i[3]]
-                self.assertEqual(self.errors(rt), [], (place, written))
-                self.assertEqual(len(said), written == "5", (place, written))
+                (level, _, _, said), = rt.check()               # one warning, never an error
+                self.assertEqual(level, "warning", (place, written))
+                self.assertRegex(said, rf"\b{now}\b", (place, written))
 
     def test_a_plain_number_warns_with_its_file_and_line(self):
         for place, source in self.PLACES.items():
@@ -501,8 +504,8 @@ class Durations(Case):
             self.assertEqual((level, file), ("warning", rt.path))
             with open(file) as f:
                 self.assertIn(place, f.read().split("\n")[line - 1])
-            self.assertIn(f"{place} 5 has no unit, so it means 5 minutes. Write 5min", said)
-        self.assertIn("so it means 1 minute. Write 1min", self.inline(self.PLACES["on every"].format("1")).check()[0][3])
+            self.assertIn(f"{place} 5 has no unit, so it means 5 minutes. Write 5m to", said)
+        self.assertIn("so it means 1 minute. Write 1m to", self.inline(self.PLACES["on every"].format("1")).check()[0][3])
 
     def test_the_line_is_where_the_number_was_written(self):
         worker = "isi worker(often, keep = 7):\n    model = fast\n    heartbeat = often, \"hi\"\n    refresh = keep\n    new_session = 9, \"save\"\n"
@@ -512,13 +515,13 @@ class Durations(Case):
                           ("w.silicon", 1, "isi worker: refresh 7")])
 
     def test_arithmetic_keeps_the_unit(self):
-        for written, minutes in (("2 * 5min", 10), ("5min * 2", 10), ("1h - 5min", 55), ("1h / 2", 30), ("5min + 5min", 10),
+        for written, minutes in (("2 * 5m", 10), ("5m * 2", 10), ("1h - 5m", 55), ("1h / 2", 30), ("5m + 5m", 10),
                                  ("beat", 15), ("beat * 2", 30)):
-            rt = self.inline("beat = 15min\n" + self.PLACES["heartbeat"].format(written))
+            rt = self.inline("beat = 15m\n" + self.PLACES["heartbeat"].format(written))
             self.assertEqual((self.read(rt, "heartbeat"), rt.check()), (minutes, []), written)
         rt = self.inline("beat = 15\n" + self.PLACES["heartbeat"].format("beat"))
         self.assertEqual(len(rt.check()), 1)
-        self.assertEqual(self.inline("id = \"si:t\"\nn = 1h / 5min\n").main.env["n"], 12)
+        self.assertEqual(self.inline("id = \"si:t\"\nn = 1h / 5m\n").main.env["n"], 12)
 
     def test_other_numbers_need_no_unit(self):
         rt = self.inline("id = \"si:t\"\nisi a:\n    model = fast\n    max_calls = 5\n    temperature = 0\n"
@@ -532,19 +535,58 @@ class Durations(Case):
         self.assertIn("t.silicon:4  warning: isi a: heartbeat 5 has no unit", p.stdout)
         self.assertIn("1 heartbeats  — ok", p.stdout)
 
-    def test_the_log_says_min(self):
+    def test_an_old_unit_warns_wherever_it_is_written(self):
+        helper = "def pause():\n    return 7sec\n"
+        rt = self.inline("""\
+            id = "si:t"
+            from h import pause
+            waits = [
+                1m,
+                2min,
+            ]
+            isi w(every = 3min):
+                model = fast
+                heartbeat = every, "5min is only text here"
+            isi w(every = 4min)
+            if False:
+                x = 1
+            elif waits == 5min:
+                x = 2
+            on every 1h:
+                log(f"{6min}", 8min)   # 9min in a comment
+            """, files={"h.silicon": helper})
+        said = {(os.path.basename(f), line, m.split(" still")[0]) for level, f, line, m in rt.check() if level == "warning"}
+        self.assertEqual(said, {("h.silicon", 2, "7sec"), ("t.silicon", 5, "2min"), ("t.silicon", 7, "3min"),
+                                ("t.silicon", 10, "4min"), ("t.silicon", 13, "5min"), ("t.silicon", 16, "6min"),
+                                ("t.silicon", 16, "8min")})
+        self.assertEqual((len(rt.check()), self.errors(rt), [t["minutes"] for t in rt.timers]), (7, [], [60, 4]))
+        self.assertIn("2min still works, but 2m is how to write it now", [i[3] for i in rt.check()])
+
+    def test_months_and_other_units_say_what_to_write(self):
+        for written, days in (("1mo", "30d"), ("2mo", "60d"), ("1month", "30d"), ("3months", "90d")):
+            for place, source in self.PLACES.items():
+                with self.assertRaises(SiliconError) as e:
+                    self.inline(source.format(written))
+                self.assertIn(f"in {written}. The units of time are s, m, h and d. For months, write days, such as {days}", str(e.exception))
+                self.assertIn(place, e.exception.text)          # the line it is on
+        for written in ("5M", "5w", "5mins", "5ms"):
+            with self.assertRaises(SiliconError) as e:
+                parse(f"x = {written}")
+            self.assertTrue(e.exception.msg.endswith("The units of time are s, m, h and d"), e.exception.msg)
+
+    def test_the_log_says_m(self):
         rt = self.inline(self.PLACES["on every"].format("30m"))
         t0 = datetime.datetime(2026, 11, 30, 9, 0)
         for m in (0, 31):
             rt.tick(t0 + datetime.timedelta(minutes=m))
         rt.drain()
-        self.assertIn(("event", "on every 30min"), rt.trace)
+        self.assertIn(("event", "on every 30m"), rt.trace)
 
-    def test_what_we_ship_writes_min(self):
+    def test_what_we_ship_writes_the_new_units(self):
         for folder, _, names in os.walk(ROOT):
             for name in (n for n in names if n.endswith(".silicon")):
                 with open(os.path.join(folder, name)) as f:
-                    self.assertNotRegex(f.read(), r"(?<![\w.])\d+m\b", name)
+                    self.assertNotRegex(f.read(), r"(?<![\w.])\d+(min|sec|mo)\b", name)
 
 
 class Classic(Case):

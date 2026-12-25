@@ -150,7 +150,7 @@ isi commander:
     model     = fast
     dna       = [prompts/commander.md, prompts/runbooks.md, ! prompts/status.sh]
     talks_to  = [scribe]
-    heartbeat = 5min, "If an incident is open, check its status and post an update to the on-call carbon. Stay quiet if none is open."
+    heartbeat = 5m, "If an incident is open, check its status and post an update to the on-call carbon. Stay quiet if none is open."
 
 isi scribe:
     model    = research
@@ -195,7 +195,7 @@ def oncall():
 <li>The triage prompt asks for JSON (<code>id</code>, <code>severity</code>, <code>summary</code>), which the reply handler reads
 from <code>reply.json</code>.</li>
 <li><code>state["open"]</code> remembers the open incident across restarts, and each incident gets its own session.</li>
-<li><code>heartbeat = 5min</code> wakes the commander every 5 minutes.</li>
+<li><code>heartbeat = 5m</code> wakes the commander every 5 minutes.</li>
 </ul>
 </main>
 <script src="assets/docs.js"></script>

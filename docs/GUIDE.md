@@ -203,7 +203,7 @@ isi:
     dna:
       assemble:
         - '! printf "You are a helpful assistant. Keep useful notes in your workspace."'
-      next_refresh: 30min
+      next_refresh: 30m
 
 access:
   assistant: []
@@ -343,7 +343,7 @@ Note the last row when migrating: `archive_on_end: false` meant persistent, not 
 
 ### Intervals and scheduled work
 
-Write intervals with a unit: `30min`, `10s`, or `2h`. A bare number counts as minutes, and so does the older `30m`. Values must be finite and positive, at most ten years. Schedules run at least one second apart: a shorter literal is accepted with a warning and runs every second. Timing expressions can use Bash, CEL, and fallbacks; the evaluated result must satisfy the same interval rules.
+Write intervals with a unit: `30m`, `10s`, or `2h`. A bare number counts as minutes. Values must be finite and positive, at most ten years. Schedules run at least one second apart: a shorter literal is accepted with a warning and runs every second. Timing expressions can use Bash, CEL, and fallbacks; the evaluated result must satisfy the same interval rules.
 
 DNA is assembled at session initialization. `next_refresh` is reevaluated after assembly and after each refresh. Refresh work runs separately from the provider event listener, so a slow DNA command does not block receipt processing. A failed refresh is logged and retried after approximately 60 seconds.
 
@@ -369,7 +369,7 @@ dna:
     - starter:gene:creativity
     - ! cat worker.md
     - ! ./contacts.sh !>> CONTACTS.md !>> "No contacts are available."
-  next_refresh: 30min
+  next_refresh: 30m
 ```
 
 `learn.sh` without `!` is a file to read. `! ./learn.sh` executes it. Quoted fallback text inside the scalar is literal prompt content; ordinary YAML quotes around a path are only YAML syntax.
@@ -410,7 +410,7 @@ isi:
     model: code
     apps: [briefcase]
     dna:
-      next_refresh: 20min
+      next_refresh: 20m
   assistant:
     model: fast
     primary_send_mode: global
@@ -418,7 +418,7 @@ isi:
     apps: [dm]
     dna:
       assemble: [starter:gene:creativity]
-      next_refresh: 30min
+      next_refresh: 30m
 
 access:
   researcher: [assistant]

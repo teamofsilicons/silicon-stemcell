@@ -236,7 +236,7 @@ fn push_line(stream: &mut Vec<u8>, line: &str) {
 fn shown(limit: Duration) -> String {
     let seconds = limit.as_secs();
     if seconds >= 60 && seconds.is_multiple_of(60) {
-        format!("{}min", seconds / 60)
+        format!("{}m", seconds / 60)
     } else {
         format!("{seconds}s")
     }

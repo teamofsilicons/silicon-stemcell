@@ -35,14 +35,14 @@ class Bare(str):
 
 
 class Duration(float):
-    """A length of time, in minutes. It stays one through arithmetic, so 2 * 5min still has its unit."""
+    """A length of time, in minutes. It stays one through arithmetic, so 2 * 5m still has its unit."""
     def __add__(self, o): return _time(float.__add__(self, o))
     def __sub__(self, o): return _time(float.__sub__(self, o))
     def __rsub__(self, o): return _time(float.__rsub__(self, o))
     def __mul__(self, o): return _time(float.__mul__(self, o))
     def __truediv__(self, o):
         r = float.__truediv__(self, o)
-        return r if isinstance(o, Duration) else _time(r)       # 1h / 5min is a plain 12
+        return r if isinstance(o, Duration) else _time(r)       # 1h / 5m is a plain 12
     __radd__, __rmul__ = __add__, __mul__
 
 
