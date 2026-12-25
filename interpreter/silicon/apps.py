@@ -4,7 +4,7 @@ silicon's activity to Silicon Stream: a few fixed words for everyone, and all of
 Draft: until apps publish a manifest, an app is a command on PATH that takes `login --slt-stdin`,
 `login status --json` and keeps its sign-in under $SILICON_HOME. Only dm's incoming messages are read.
 """
-import atexit, datetime, json, os, queue, shutil, subprocess, threading, time
+import atexit, datetime, json, os, queue, re, shutil, subprocess, threading, time
 
 from .omni import _apps_bin
 
@@ -16,9 +16,16 @@ WATCH = "https://stream.teamofsilicons.com/streams/"
 DOING = {"prompt": "Started working", "agent_thought_chunk": "Thinking", "agent_message_chunk": "Writing",
          "turn_end": "Finished"}
 TOOLS = {"read": "Reading a file", "edit": "Editing a file", "delete": "Deleting a file", "move": "Moving a file",
-         "search": "Searching", "execute": "Running a command", "fetch": "Reading a web page", "think": "Thinking"}
+         "search": "Searching files", "execute": "Running a command", "fetch": "Browsing the web", "think": "Thinking"}
 CLAUDE = {"Read": "read", "Edit": "edit", "Write": "edit", "NotebookEdit": "edit", "Grep": "search", "Glob": "search",
-          "WebSearch": "search", "Bash": "execute", "WebFetch": "fetch"}   # omni calls all of Claude Code's tools "other"
+          "WebSearch": "fetch", "Bash": "execute", "WebFetch": "fetch"}   # omni calls all of Claude Code's tools "other"
+# Programs that may be named: well-known ones and public Silicon Apps. Any other command stays "Running a command".
+PROGRAMS = {**{p: f"Using {p}" for p in ("git gh npm npx pnpm yarn bun node python pip uv cargo go make docker curl ffmpeg "
+                                         "briefcase calc commit dm hook present remind ring silicon-browser ting write").split()},
+            "python3": "Using python", "pip3": "Using pip", **dict.fromkeys(("cat", "head", "tail"), TOOLS["read"]),
+            **dict.fromkeys(("ls", "find", "grep", "rg"), TOOLS["search"])}
+# The program at each place a shell command can start, past VAR=x, sudo and its folder; `zsh -lc '...'` starts one too.
+COMMAND = re.compile(r"""(?:^|[;&|(\n]|\s-\w*c\s)\s*['"]?(?:\w+=\S*\s+|sudo\s+)*(?:[\w.~-]*/)*([\w.-]+)""")
 
 
 def _run(cmd, home, stdin=None):
@@ -129,7 +136,11 @@ def doing(update):
     kind = update.get("sessionUpdate")
     if kind != "tool_call":
         return DOING.get(kind)
-    return TOOLS.get(CLAUDE.get(update.get("title"), update.get("kind")), "Calling a tool")
+    tool, given = CLAUDE.get(update.get("title"), update.get("kind")), update.get("rawInput")
+    if tool == "execute" and isinstance(given, dict):
+        ran = COMMAND.findall(str(given.get("command") or "")[:2000])
+        return next((PROGRAMS[p] for p in ran if p in PROGRAMS), TOOLS[tool])
+    return TOOLS.get(tool, "Calling a tool")
 
 
 def start_activity(rt, accounts, home):

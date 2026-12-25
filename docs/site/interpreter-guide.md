@@ -55,9 +55,10 @@ the room's name, full messages and live reply text)
 **Public activity.** Every silicon that is signed in also owns a second room, `<id> activity`, that any signed-in
 account may join by its link (Stream lists no such rooms; the link is logged at start). On the track `public`
 (`text/plain`) it gets one fixed phrase per step of an isi's turn: `Started working`, `Thinking`, `Writing`, `Finished`,
-and per tool call `Reading a file`, `Editing a file`, `Deleting a file`, `Moving a file`, `Searching`,
-`Running a command`, `Reading a web page` or `Calling a tool`. A phrase is never built from the event, so no name,
-path, command or message can appear in it. It is on without any setting and does not depend on `stream`. The app
+and per tool call `Reading a file`, `Editing a file`, `Deleting a file`, `Moving a file`, `Searching files`,
+`Browsing the web`, `Running a command` or `Calling a tool`. A command whose program is on a fixed list of well-known ones
+(git, npm, python, docker) and public Silicon Apps (dm, briefcase) is `Using git` and so on; `cat` and `grep` count as
+reading and searching. Text from the event is never copied, so no path, argument, account or message can appear. It is on without any setting and does not depend on `stream`. The app
 setting `activity = off` of `silicon-stream` turns it off ([Settings](settings.html)). (Draft: the phrases)
 
 **Token from the environment.** When `token` is left out, the runtime reads it from an environment
