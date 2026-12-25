@@ -40,7 +40,7 @@ It should read like config, even to a non-dev.
 | `token` | text, or `! command` | read from an environment variable named after `id` (below) | Credential for `id`. Write it here, get it from a command (`! security find-generic-password -s si-trainer -w`), or leave it out to read it from the environment. | Decided |
 | `home` | path, or `! command` | `! pwd`: the folder the file is in | Where the silicon lives on the device. | Decided |
 | `apps` | list of app ids | `[]` | Apps every isi in the silicon can use. | Decided |
-| `stream` | list of accounts `["c:ana", "si:ops"]`, or `everyone` | none: nothing is streamed | Who may watch the silicon's activity live on Silicon Stream (below). | Draft |
+| `stream` | list of accounts `["c:ana", "si:ops"]`, or `everyone` | none: only public activity is streamed | Who may watch everything the silicon does, live on Silicon Stream (below). | Draft |
 
 **Streaming.** With `stream` set, a running silicon owns a Silicon Stream room named after its `id` and sends its
 log there, one frame per line, on the track `activity` (`text/plain`): sends and replies (first line), tool calls,
@@ -51,6 +51,14 @@ drops never stops the silicon: it starts again after 30 seconds, up to 1000 line
 that are dropped. Watch at
 `https://stream.teamofsilicons.com/streams/<room id>`, which the run's summary prints. (Draft: what is streamed,
 the room's name, full messages and live reply text)
+
+**Public activity.** Every silicon that is signed in also owns a second room, `<id> activity`, that any signed-in
+account may join by its link (Stream lists no such rooms; the link is logged at start). On the track `public`
+(`text/plain`) it gets one fixed phrase per step of an isi's turn: `Started working`, `Thinking`, `Writing`, `Finished`,
+and per tool call `Reading a file`, `Editing a file`, `Deleting a file`, `Moving a file`, `Searching`,
+`Running a command`, `Reading a web page` or `Calling a tool`. A phrase is never built from the event, so no name,
+path, command or message can appear in it. It is on without any setting and does not depend on `stream`. The app
+setting `activity = off` of `silicon-stream` turns it off ([Settings](settings.html)). (Draft: the phrases)
 
 **Token from the environment.** When `token` is left out, the runtime reads it from an environment
 variable built from `id`: `si:trainer` → `$SI_TRAINER_TOKEN`. It only does this when `token` is

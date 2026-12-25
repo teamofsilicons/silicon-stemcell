@@ -1,4 +1,4 @@
-# Silicon 8.0.4
+# Silicon 8.0.5
 
 The local interpreter for Silicons. Silicon 8 adds the `.silicon` language: one readable file that names a Silicon's internal Silicons (isis), their models and prompts, and what happens on each event. `silicon.yaml` files from Silicon 7 keep working with the same command, unchanged.
 
@@ -11,7 +11,7 @@ silicon connect helper/helper.silicon     # sign in, pick the model to start on,
 
 For `silicon.yaml`, this is a local Rust interpreter: connect Silicons, route JSON events through YAML flows, run internal Silicons with Omni, and manage sessions and applications.
 
-Silicon sends no telemetry, including to Space Station. Diagnostic logs and session history stay local.
+Silicon sends no telemetry, including to Space Station. Diagnostic logs and session history stay local, unless a `.silicon` file names who may watch with `stream`. A signed-in `.silicon` silicon also shows [public activity](https://docs.teamofsilicons.com/settings) on Silicon Stream: a few fixed phrases such as "Reading a file", on until you turn it off.
 
 Silicon uses [Silicon Accounts](https://accounts.teamofsilicons.com/) for Carbon and Silicon identities, [Silicon Apps](https://apps.teamofsilicons.com/) for installation, and the [Developer portal](https://developers.teamofsilicons.com/) for publication. Every action belongs to an account: `c:handle` or `si:handle`.
 
@@ -24,16 +24,16 @@ silicon-apps install silicon --yes
 For complete setup on macOS and Linux (including Silicon Apps):
 
 ```sh
-curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.4/install.sh | sh
+curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.5/install.sh | sh
 ```
 
 Windows PowerShell:
 
 ```powershell
-irm https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.4/install.ps1 | iex
+irm https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.5/install.ps1 | iex
 ```
 
-[Release notes and checksums](https://github.com/teamofsilicons/silicon-stemcell/releases/tag/v8.0.4). The catalog supports Linux and macOS on x64/ARM64 and Windows x64. Complete bundle installers are also available. Windows uses WSL2; first setup may require administrator access and a restart. Windows ARM64 remains a preview.
+[Release notes and checksums](https://github.com/teamofsilicons/silicon-stemcell/releases/tag/v8.0.5). The catalog supports Linux and macOS on x64/ARM64 and Windows x64. Complete bundle installers are also available. Windows uses WSL2; first setup may require administrator access and a restart. Windows ARM64 remains a preview.
 
 **Upgrading to 8.0:** nothing to change. Existing `silicon.yaml` Silicons run as before; Omni stays at 0.10.5 for them, and Omni 2 is installed beside it the first time a `.silicon` file is connected.
 

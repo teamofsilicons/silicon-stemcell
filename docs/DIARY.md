@@ -1,5 +1,16 @@
 # Implementation diary
 
+### 8.0.5 — Public activity
+
+Every signed-in `.silicon` silicon now also shows everyone that it is at work, with nothing to set up. It owns a second Stream room, `<id> activity` (join rule `everyone`, send rule `owner`), and sends the track `public` (`text/plain`) one fixed phrase per step: `Started working`, `Thinking`, `Writing`, `Finished`, and per tool call `Reading a file`, `Running a command` and so on, or `Calling a tool`.
+
+- **Nothing can leak.** `doing` in `apps.py` picks from fixed phrases and never copies text from an event. Omni reports every Claude Code tool as kind `other` with the tool's name as its title, so those built-in names are matched exactly; any other name, MCP tools included, is `Calling a tool`.
+- **Never in the way.** The room is opened on its own thread, so installing `silicon-stream` or a slow network does not delay the start. Its queue holds 100 phrases, and a run of reply chunks is one `Writing`.
+- **Off switch.** An `app silicon-stream:` block with `activity = off`. Anything else in that block is an error, so a typo cannot leave the feed on unnoticed.
+- `stream = ...` is unchanged. Its room and the public one are opened by the same `open_room`.
+
+Tested on the live Stream service with a mock model: the phrases arrive, a restart keeps the same link, and the off switch opens nothing. Rooms open to everyone are not listed by Stream, so people need the link, which is logged at start.
+
 ### 8.0.4 — Started once, kept running
 
 Starting a `.silicon` silicon now leaves it kept by its service, and only one copy of it runs.

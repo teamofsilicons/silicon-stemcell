@@ -247,6 +247,8 @@ class Silicon:
                 self.issue("error", f"stream: '{v}' is not an account like \"c:ana\" or \"si:bot\", or everyone")
         if viewers and self.id == "anon":
             self.issue("error", "stream needs the silicon's own id: an anon silicon can't own a Stream room")
+        if self.app_settings.get("silicon-stream", {"activity": "off"}) != {"activity": "off"}:
+            self.issue("error", "app silicon-stream: the only thing to write here is 'activity = off'")
 
     def _suggest(self, word, options):
         import difflib

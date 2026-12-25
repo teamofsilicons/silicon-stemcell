@@ -688,19 +688,26 @@ class Stream(Case):
         self.assertTrue(any("not an account" in e for e in self.errors(self.inline('id = "si:t"\nstream = ["c:ana", "ana"]\n'))))
         self.assertTrue(any("anon" in e for e in self.errors(self.inline('id = anon\nstream = ["c:ana"]\n'))))
 
-    def test_activity_reaches_the_room(self):
+    def fake_stream(self):
+        """Puts FAKE_STREAM first on PATH. Its path; what it was asked and sent is in that path + ".out"."""
         from unittest import mock
-        from silicon import apps
         bin_dir = tempfile.mkdtemp(prefix="silicon-bin-")
         exe = os.path.join(bin_dir, "silicon-stream")
         with open(exe, "w") as f:
             f.write(f"#!{sys.executable}\n" + FAKE_STREAM)
         os.chmod(exe, 0o755)
+        path = mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ["PATH"]})
+        path.start()
+        self.addCleanup(path.stop)
+        return exe
+
+    def test_activity_reaches_the_room(self):
+        from silicon import apps
+        exe = self.fake_stream()
         rt = self.inline('id = "si:t"\nstream = ["c:ana", "si:bob"]\n')
         seen = []
         rt.log_fn = seen.append
-        with mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ["PATH"]}):
-            apps.start_stream(rt, ["unused"], tempfile.mkdtemp(prefix="silicon-home-"), ["c:ana", "si:bob"])
+        apps.start_stream(rt, ["unused"], tempfile.mkdtemp(prefix="silicon-home-"), ["c:ana", "si:bob"])
         self.addCleanup(lambda: [p.kill() for p in rt.children])
         self.assertEqual(rt.stream_url, apps.WATCH + "r-1")
         rt.log("helper:main <- hello", kind="send")
@@ -722,6 +729,60 @@ class Stream(Case):
         chunk = next(f for f in frames if f["kind"] == "omni")
         self.assertEqual(chunk["session"], "helper:main")                         # omni's session id, named
         self.assertTrue(chunk["update"]["content"]["text"].endswith("(10000 more characters)"))   # long text trimmed
+
+    def test_everyone_sees_only_fixed_phrases(self):
+        import threading
+        from silicon import apps
+        exe = self.fake_stream()
+        rt = self.inline('id = "si:t"\n')
+        private = []
+        before = rt.omni.on_event = lambda sid, update: private.append(update)      # what `stream = ...` listens with
+        threading.Thread(target=apps.start_activity, args=(rt, ["unused"], tempfile.mkdtemp(prefix="silicon-home-")),
+                         daemon=True).start()
+        self.addCleanup(lambda: [p.kill() for p in rt.children])
+        for _ in range(100):
+            if rt.omni.on_event is not before:
+                break
+            time.sleep(0.05)
+        rt.log("SECRET", kind="send")
+        tool = {"sessionUpdate": "tool_call", "rawInput": {"path": "SECRET"}, "locations": [{"path": "SECRET"}]}
+        text = {"content": {"type": "text", "text": "SECRET"}}
+        events = [{"sessionUpdate": "prompt", "text": "SECRET", "files": ["SECRET"]},
+                  {"sessionUpdate": "agent_thought_chunk", **text},
+                  {**tool, "title": "SECRET.md", "kind": "read"}, {**tool, "title": "Read", "kind": "other"},
+                  {**tool, "title": "mcp__SECRET__x", "kind": "other"}, {**tool, "title": "SECRET", "kind": "SECRET"},
+                  {"sessionUpdate": "tool_call_update", "rawOutput": "SECRET"}, {"sessionUpdate": "SECRET"},
+                  {"sessionUpdate": "inject", "text": "SECRET"},
+                  {"sessionUpdate": "agent_message_chunk", **text}, {"sessionUpdate": "agent_message_chunk", **text},
+                  {"sessionUpdate": "turn_end", "stopReason": "error", "error": "SECRET"}]
+        for e in events:
+            rt.omni.on_event("SECRET", e)
+        for _ in range(100):
+            with open(exe + ".out") as f:
+                calls = f.read()
+            if "frame Finished" in calls:
+                break
+            time.sleep(0.05)
+        self.assertIn("rooms new --name si:t activity --join everyone --send owner --json", calls)
+        self.assertNotIn("SECRET", calls)
+        self.assertEqual([line[6:] for line in calls.splitlines() if line.startswith("frame ")],
+                         ["Started working", "Thinking", "Reading a file", "Reading a file", "Calling a tool",
+                          "Calling a tool", "Writing", "Finished"])
+        self.assertEqual(private, events)                                          # the private stream still gets it all
+
+    def test_public_activity_is_on_until_two_lines_turn_it_off(self):
+        from unittest import mock
+        from silicon import apps
+        off = "app silicon-stream:\n    activity = off\n"
+        for extra, started in [("", True), (off, False)]:
+            rt = self.inline('id = "si:t"\n' + extra)
+            self.assertEqual(self.errors(rt), [])
+            with mock.patch.object(apps, "_run", return_value=(True, {"authenticated": True, "id": "si:t"}, "")), \
+                    mock.patch.object(apps.threading, "Thread") as thread:
+                apps.connect(rt, "token")
+            self.assertEqual([c.kwargs["target"] for c in thread.call_args_list], [apps.start_activity] if started else [])
+        for wrong in ("activity = no", "activty = off", "activity = off\n    room = x"):   # a slip must not leave it on unsaid
+            self.assertTrue(any("activity = off" in e for e in self.errors(self.inline(f'id = "si:t"\napp silicon-stream:\n    {wrong}\n'))), wrong)
 
 
 class Boilerplate(Case):

@@ -1,5 +1,5 @@
 """Signs the silicon in to Silicon Accounts and its apps, turns DM's inbox into tings, and streams the
-silicon's activity to a Silicon Stream room when the file says `stream = ...`.
+silicon's activity to Silicon Stream: a few fixed words for everyone, and all of it for whoever `stream = ...` names.
 
 Draft: until apps publish a manifest, an app is a command on PATH that takes `login --slt-stdin`,
 `login status --json` and keeps its sign-in under $SILICON_HOME. Only dm's incoming messages are read.
@@ -11,6 +11,14 @@ from .omni import _apps_bin
 ACCOUNTS = shutil.which("silicon-accounts") or os.path.expanduser("~/.apps/bin/silicon-accounts")
 STREAM = "silicon-stream"
 WATCH = "https://stream.teamofsilicons.com/streams/"
+
+# All that everyone may see. Always one of these phrases, never text from the event: it can hold names, paths and secrets.
+DOING = {"prompt": "Started working", "agent_thought_chunk": "Thinking", "agent_message_chunk": "Writing",
+         "turn_end": "Finished"}
+TOOLS = {"read": "Reading a file", "edit": "Editing a file", "delete": "Deleting a file", "move": "Moving a file",
+         "search": "Searching", "execute": "Running a command", "fetch": "Reading a web page", "think": "Thinking"}
+CLAUDE = {"Read": "read", "Edit": "edit", "Write": "edit", "NotebookEdit": "edit", "Grep": "search", "Glob": "search",
+          "WebSearch": "search", "Bash": "execute", "WebFetch": "fetch"}   # omni calls all of Claude Code's tools "other"
 
 
 def _run(cmd, home, stdin=None):
@@ -58,6 +66,8 @@ def connect(rt, token):
             start_stream(rt, accounts, home, viewers)
         except (OSError, subprocess.SubprocessError) as e:     # streaming is extra: it never stops the silicon
             rt.log(f"stream not started: {e}", kind="warning")
+    if STREAM not in rt.app_settings:                          # its only setting is `activity = off` (runtime checks)
+        threading.Thread(target=start_activity, args=(rt, accounts, home), daemon=True).start()   # never delays the start
     return signed_in
 
 
@@ -91,28 +101,69 @@ def stream_rule(viewers):
     return "everyone" if "everyone" in viewers else "only:" + ",".join(viewers)
 
 
-def start_stream(rt, accounts, home, viewers):
-    """Opens (or updates) the room named after the silicon, then sends it everything the silicon does: each log
-    line as text on `activity`, and each log line and omni event (prompts, reply text as it comes, thoughts, tool
-    calls and their output, turn ends) as JSON on `events`."""
+def open_room(rt, accounts, home, name, join):
+    """Opens (or updates) the silicon's room called `name`. (command, room id), or None, said why, when it can't."""
     exe = _command(STREAM, rt)
     if not exe or _sign_in(rt, exe, STREAM, accounts, home) is None:
-        return rt.log("stream not started", kind="warning")
+        return rt.log(f"stream '{name}' not started", kind="warning")
     ok, owned, _ = _run([exe, "rooms", "ls", "--json"], home)
     if not ok:                                              # never make a second room just because listing failed
-        return rt.log(f"stream not started: could not list rooms: {_why(owned)}", kind="warning")
-    room = next((r for r in owned.get("rooms", []) if r.get("name") == rt.id), None)
-    how = ["rooms", "set", room["id"]] if room else ["rooms", "new", "--name", rt.id]
-    ok, room, _ = _run([exe] + how + ["--join", stream_rule(viewers), "--send", "owner", "--json"], home)
+        return rt.log(f"stream '{name}' not started: could not list rooms: {_why(owned)}", kind="warning")
+    room = next((r for r in owned.get("rooms", []) if r.get("name") == name), None)
+    how = ["rooms", "set", room["id"]] if room else ["rooms", "new", "--name", name]
+    ok, room, _ = _run([exe] + how + ["--join", join, "--send", "owner", "--json"], home)
     if not ok or not room.get("id"):
-        return rt.log(f"stream not started: could not open the room: {_why(room)}", kind="warning")
-    lines, events, show = queue.Queue(1000), queue.Queue(5000), rt.log_fn
+        return rt.log(f"stream '{name}' not started: could not open the room: {_why(room)}", kind="warning")
+    return exe, room["id"]
 
-    def put(q, item):
-        try:
-            q.put_nowait(item)
-        except queue.Full:                                       # the stream is down: drop rather than slow the silicon
-            pass
+
+def put(q, item):
+    try:
+        q.put_nowait(item)
+    except queue.Full:                                          # the stream is down: drop rather than slow the silicon
+        pass
+
+
+def doing(update):
+    """What everyone may know about an omni event: a fixed phrase, or None for nothing."""
+    kind = update.get("sessionUpdate")
+    if kind != "tool_call":
+        return DOING.get(kind)
+    return TOOLS.get(CLAUDE.get(update.get("title"), update.get("kind")), "Calling a tool")
+
+
+def start_activity(rt, accounts, home):
+    """The public room, open to every signed-in account: only that the silicon is at work, in the phrases of `doing`."""
+    try:
+        opened = open_room(rt, accounts, home, f"{rt.id} activity", "everyone")
+    except (OSError, subprocess.SubprocessError) as e:
+        return rt.log(f"public activity not started: {e}", kind="warning")
+    if not opened:
+        return
+    exe, room = opened
+    lines, last, private = queue.Queue(100), {}, rt.omni.on_event
+
+    def omni_event(sid, update):
+        if private:
+            private(sid, update)
+        say = doing(update)
+        if say and (say != last.get(sid) or update["sessionUpdate"] == "tool_call"):   # a reply's many chunks: one "Writing"
+            last[sid] = say
+            put(lines, say)
+    rt.omni.on_event = omni_event
+    rt.log(f"public activity: {WATCH + room}", kind="start")
+    publish(rt, exe, home, room, lines, lambda: _sign_in(rt, exe, STREAM, accounts, home), "public")
+
+
+def start_stream(rt, accounts, home, viewers):
+    """Sends the room named after the silicon everything the silicon does: each log line as text on `activity`, and
+    each log line and omni event (prompts, reply text as it comes, thoughts, tool calls and their output, turn ends)
+    as JSON on `events`."""
+    opened = open_room(rt, accounts, home, rt.id, stream_rule(viewers))
+    if not opened:
+        return
+    exe, room = opened
+    lines, events, show = queue.Queue(1000), queue.Queue(5000), rt.log_fn
 
     def event(e):                                                # one JSON frame per line, far under the 1 MiB limit
         e = {"at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"), **trim(e)}
@@ -134,10 +185,10 @@ def start_stream(rt, accounts, home, viewers):
         rt.omni.log = tee
     if hasattr(rt.omni, "on_event"):                              # and everything a turn does: text, thoughts, tools
         rt.omni.on_event = omni_event
-    rt.stream_url = WATCH + room["id"]
+    rt.stream_url = WATCH + room
     sign_in = lambda: _sign_in(rt, exe, STREAM, accounts, home)
     for q, track, kind in ((lines, "activity", "text/plain"), (events, "events", "application/json")):
-        threading.Thread(target=publish, args=(rt, exe, home, room["id"], q, sign_in, track, kind), daemon=True).start()
+        threading.Thread(target=publish, args=(rt, exe, home, room, q, sign_in, track, kind), daemon=True).start()
     rt.log(f"streaming to {rt.stream_url} (watch: {', '.join(viewers)})", kind="start")
 
 
