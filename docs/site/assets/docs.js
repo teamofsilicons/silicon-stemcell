@@ -56,7 +56,7 @@ const el = (tag, attrs = {}, html = "") => {
 
 const KEYWORDS = new Set(("isi models on def from import if elif else for in return and or not pass del continue " +
   "break app True False None try except class with as lambda").split(" "));
-const TOKENS = /(#[^\n]*)|([fF]?"""[\s\S]*?"""|[fF]?"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(![ \t][^\n#\],]*)|(\b\d+(?:\.\d+)?(?:messages|[mhdks])?\b)|([A-Za-z_]\w*)/g;
+const TOKENS = /(#[^\n]*)|([fF]?"""[\s\S]*?"""|[fF]?"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(![ \t][^\n#\],]*)|(\b\d+(?:\.\d+)?(?:messages|min|sec|[mhdks])?\b)|([A-Za-z_]\w*)/g;
 
 function highlightCode(src) {
   let out = "", last = 0;

@@ -21,7 +21,7 @@
 <tbody>
 <tr><td><code>ting.</code></td><td>an app: <code>on ting.dm.new:</code></td><td><code>ting</code></td></tr>
 <tr><td><code>isi.</code></td><td>one of your isis: <code>on isi.analyst.reply:</code></td><td><code>reply</code></td></tr>
-<tr><td>a plain word</td><td>the silicon itself: <code>on stop:</code>, <code>on failed:</code>, <code>on every 10m:</code></td><td><code>event</code></td></tr>
+<tr><td>a plain word</td><td>the silicon itself: <code>on stop:</code>, <code>on failed:</code>, <code>on every 10min:</code></td><td><code>event</code></td></tr>
 </tbody>
 </table>
 
@@ -75,7 +75,7 @@ made.</p>
 
 <h2>Clock schedules</h2>
 <p>A heartbeat only wakes one isi. A schedule runs code, so it can do anything a handler can.</p>
-<pre data-lang="silicon"><code>on every 10m:
+<pre data-lang="silicon"><code>on every 10min:
     send(isi.watcher, "Check the deploy queue.", session="deploys")
 
 on schedule("0 9 * * 1-5"):            # 9:00 on weekdays, in the account's timezone

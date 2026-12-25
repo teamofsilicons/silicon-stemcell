@@ -1,5 +1,5 @@
 """Runs the test silicons and small inline ones against a fake omni. python3 -m unittest discover tests"""
-import datetime, json, os, sys, tempfile, textwrap, time, unittest
+import datetime, json, os, subprocess, sys, tempfile, textwrap, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -470,6 +470,81 @@ class Desk(Case):
             rt.tick(t0 + datetime.timedelta(minutes=minutes))
             rt.drain()
         self.assertEqual(rt.state["sweeps"], 2)
+
+
+class Durations(Case):
+    """5min is how to write minutes. 5m and a plain 5 are older files, and must keep working."""
+    PLACES = {"on every": "id = \"si:t\"\non every {}:\n    pass\n",
+              "heartbeat": "id = \"si:t\"\nisi a:\n    model = fast\n    heartbeat = {}, \"hi\"\n",
+              "new_session": "id = \"si:t\"\nisi a:\n    model = fast\n    new_session = {} and 3messages, \"save\"\n",
+              "refresh": "id = \"si:t\"\nisi a:\n    model = fast\n    refresh = {}\n"}
+
+    def read(self, rt, place):
+        if place in ("on every", "heartbeat"):
+            return rt.timers[0]["minutes"]
+        isi = rt.isis["a"]
+        return float(isi["new_session"][0][0] if place == "new_session" else isi["options"]["refresh"])
+
+    def test_every_way_to_write_a_time_works_everywhere(self):
+        for place, source in self.PLACES.items():
+            for written, minutes in (("5min", 5), ("5m", 5), ("5", 5), ("2.5min", 2.5), ("30s", 0.5), ("2h", 120), ("1d", 1440)):
+                rt = self.inline(source.format(written))
+                self.assertEqual(self.read(rt, place), minutes, (place, written))
+                said = [i for i in rt.check() if "no unit" in i[3]]
+                self.assertEqual(self.errors(rt), [], (place, written))
+                self.assertEqual(len(said), written == "5", (place, written))
+
+    def test_a_plain_number_warns_with_its_file_and_line(self):
+        for place, source in self.PLACES.items():
+            rt = self.inline(source.format("5"))
+            (level, file, line, said), = rt.check()
+            self.assertEqual((level, file), ("warning", rt.path))
+            with open(file) as f:
+                self.assertIn(place, f.read().split("\n")[line - 1])
+            self.assertIn(f"{place} 5 has no unit, so it means 5 minutes. Write 5min", said)
+        self.assertIn("so it means 1 minute. Write 1min", self.inline(self.PLACES["on every"].format("1")).check()[0][3])
+
+    def test_the_line_is_where_the_number_was_written(self):
+        worker = "isi worker(often, keep = 7):\n    model = fast\n    heartbeat = often, \"hi\"\n    refresh = keep\n    new_session = 9, \"save\"\n"
+        rt = self.inline("id = \"si:t\"\nfrom w import worker\n\nisi worker(often = 5)\n", files={"w.silicon": worker})
+        self.assertEqual([(os.path.basename(f), line, m.split(" has")[0]) for _, f, line, m in rt.check()],
+                         [("t.silicon", 4, "isi worker: heartbeat 5"), ("w.silicon", 5, "isi worker: new_session 9"),
+                          ("w.silicon", 1, "isi worker: refresh 7")])
+
+    def test_arithmetic_keeps_the_unit(self):
+        for written, minutes in (("2 * 5min", 10), ("5min * 2", 10), ("1h - 5min", 55), ("1h / 2", 30), ("5min + 5min", 10),
+                                 ("beat", 15), ("beat * 2", 30)):
+            rt = self.inline("beat = 15min\n" + self.PLACES["heartbeat"].format(written))
+            self.assertEqual((self.read(rt, "heartbeat"), rt.check()), (minutes, []), written)
+        rt = self.inline("beat = 15\n" + self.PLACES["heartbeat"].format("beat"))
+        self.assertEqual(len(rt.check()), 1)
+        self.assertEqual(self.inline("id = \"si:t\"\nn = 1h / 5min\n").main.env["n"], 12)
+
+    def test_other_numbers_need_no_unit(self):
+        rt = self.inline("id = \"si:t\"\nisi a:\n    model = fast\n    max_calls = 5\n    temperature = 0\n"
+                         "    new_session = 1d and 40messages, \"save\"\non schedule(\"0 9 * * 1\"):\n    x = 5\n")
+        self.assertEqual(rt.check(), [])
+
+    def test_check_shows_the_warning_and_passes(self):
+        rt = self.inline(self.PLACES["heartbeat"].format("5"))
+        p = subprocess.run([sys.executable, "-m", "silicon", "check", rt.path], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("t.silicon:4  warning: isi a: heartbeat 5 has no unit", p.stdout)
+        self.assertIn("1 heartbeats  — ok", p.stdout)
+
+    def test_the_log_says_min(self):
+        rt = self.inline(self.PLACES["on every"].format("30m"))
+        t0 = datetime.datetime(2026, 11, 30, 9, 0)
+        for m in (0, 31):
+            rt.tick(t0 + datetime.timedelta(minutes=m))
+        rt.drain()
+        self.assertIn(("event", "on every 30min"), rt.trace)
+
+    def test_what_we_ship_writes_min(self):
+        for folder, _, names in os.walk(ROOT):
+            for name in (n for n in names if n.endswith(".silicon")):
+                with open(os.path.join(folder, name)) as f:
+                    self.assertNotRegex(f.read(), r"(?<![\w.])\d+m\b", name)
 
 
 class Classic(Case):

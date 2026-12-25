@@ -8,7 +8,7 @@ models:
 
 isi helper:
     dna       = [prompts/helper.md, ! date +%A]
-    heartbeat = 30m, "Anything you promised someone and haven't done? If not, stay quiet."
+    heartbeat = 30min, "Anything you promised someone and haven't done? If not, stay quiet."
 
 on ting.dm.new:
     send(isi.helper, ting)

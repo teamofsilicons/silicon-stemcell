@@ -38,7 +38,7 @@
 <tr><td><code>apps</code></td><td>extra app ids</td><td>none</td></tr>
 <tr><td><code>heartbeat</code></td><td><code>duration, "message"</code></td><td>none</td></tr>
 <tr><td><code>new_session</code></td><td><code>duration and count, "message"</code></td><td>none</td></tr>
-<tr><td><code>refresh</code></td><td>duration</td><td><code>30m</code></td></tr>
+<tr><td><code>refresh</code></td><td>duration</td><td><code>30min</code></td></tr>
 <tr><td><code>max_calls</code></td><td>number</td><td>no limit</td></tr>
 <tr><td><code>temperature</code></td><td>number</td><td>the model's own</td></tr>
 <tr><td><code>tool_use</code></td><td><code>auto</code>, <code>required</code>, <code>none</code>, a tool's name</td><td><code>auto</code></td></tr>
@@ -70,7 +70,7 @@
 <tr><td><code>on ting.unknown:</code></td><td>No other handler took the ting.</td></tr>
 <tr><td><code>on isi.&lt;name&gt;.reply:</code></td><td>That isi finished a run.</td></tr>
 <tr><td><code>on isi.&lt;name&gt;.failed:</code></td><td>That isi's run failed.</td></tr>
-<tr><td><code>on every 10m:</code></td><td>Every 10 minutes from start-up.</td></tr>
+<tr><td><code>on every 10min:</code></td><td>Every 10 minutes from start-up.</td></tr>
 <tr><td><code>on schedule("0 9 * * 1-5"):</code></td><td>At those times, in the account's timezone.</td></tr>
 <tr><td><code>on failed:</code></td><td>Anything failed with no code to report to.</td></tr>
 <tr><td><code>on model_change:</code></td><td>An isi moved to another model.</td></tr>
@@ -115,7 +115,7 @@
 <table>
 <thead><tr><th>Kind</th><th>Examples</th></tr></thead>
 <tbody>
-<tr><td>Durations</td><td><code>30</code> (minutes), <code>13m</code>, <code>2h</code>, <code>1d</code></td></tr>
+<tr><td>Durations</td><td><code>45s</code>, <code>13min</code>, <code>2h</code>, <code>1d</code>. Always write the unit: a plain <code>13</code> counts as minutes, with a warning.</td></tr>
 <tr><td>Counts</td><td><code>50messages</code></td></tr>
 <tr><td>Registry ids</td><td><code>i:researcher</code>, <code>f:escalate</code>, <code>g:plain-english</code>, <code>s:classic</code>, <code>i:ring.caller</code>, <code>…@version</code></td></tr>
 <tr><td>Sessions</td><td><code>isi.writer.session("main")</code></td></tr>
