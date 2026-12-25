@@ -770,6 +770,17 @@ class Stream(Case):
                           "Calling a tool", "Writing", "Finished"])
         self.assertEqual(private, events)                                          # the private stream still gets it all
 
+    def test_public_activity_tries_again_until_its_room_opens(self):
+        from unittest import mock
+        from silicon import apps
+        rt = self.inline('id = "si:t"\n')
+        tries = [None, OSError("no network"), None, ("silicon-stream", "r-1")]     # e.g. another silicon holds the install lock
+        with mock.patch.object(apps, "open_room", side_effect=tries), mock.patch.object(apps, "publish") as publish, \
+                mock.patch.object(apps.time, "sleep") as sleep:
+            apps.start_activity(rt, ["unused"], "/unused", wait=1500)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [1500, 3000, 3600])   # slower each time, hourly at most
+        self.assertEqual(publish.call_args.args[3], "r-1")
+
     def test_a_command_is_named_only_by_a_well_known_program(self):
         from silicon import apps
         for command, say in [("git push https://SECRET@host/SECRET.git", "Using git"),

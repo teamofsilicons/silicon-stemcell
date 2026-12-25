@@ -1,5 +1,9 @@
 # Implementation diary
 
+### 8.0.7 — Public activity keeps trying
+
+On 8.0.6, silicons on one device that updated together all installed `silicon-stream` at the same moment. Silicon Apps lets one install run at a time, so the others logged a warning and had no public feed until their next start. `start_activity` now tries again after 30 seconds, then 60, doubling to at most an hour, until its room opens. That also covers a start without a network. Found on four silicons on one Mac, where one of four got its feed.
+
 ### 8.0.6 — Public activity names everyday tools
 
 The public feed says a little more: `Using git`, `Using npm`, `Using dm`, `Searching files`, `Browsing the web`. When a tool call runs a command, `doing` finds the programs at the places a shell command can start (past `cd`, `VAR=x`, `sudo`, a folder, and `zsh -lc '...'`, which is how Codex runs everything) and names the first one on the fixed list `PROGRAMS`: well-known tools and public Silicon Apps. `cat`, `head` and `tail` count as reading a file, and `ls`, `find`, `grep` and `rg` as searching. A program that is not on the list is `Running a command`, so a private script's name is not shown. Still nothing is copied from the event: a phrase is looked up, never built. Only the first 2000 characters of a command are looked at.
