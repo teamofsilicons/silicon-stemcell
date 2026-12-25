@@ -2824,8 +2824,8 @@ fn human(duration: Duration) -> String {
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     match (hours, minutes) {
         (0, 0) => format!("{seconds}s"),
-        (0, _) => format!("{minutes}m {seconds}s"),
-        _ => format!("{hours}h {minutes}m"),
+        (0, _) => format!("{minutes}min {seconds}s"),
+        _ => format!("{hours}h {minutes}min"),
     }
 }
 

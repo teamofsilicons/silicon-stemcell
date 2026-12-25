@@ -69,7 +69,7 @@ def _scan(line, depth, triple):
 
 # ---------- tokens ----------
 
-UNITS = {"s": 1 / 60, "sec": 1 / 60, "m": 1, "min": 1, "h": 60, "d": 1440}
+UNITS = {"s": 1 / 60, "sec": 1 / 60, "min": 1, "m": 1, "h": 60, "d": 1440}      # min is how to write it; m is the old way
 COUNTS = ("messages", "message", "msgs")
 PATH = re.compile(r"[A-Za-z_~.][\w.\-:@~]*(?:/[\w.\-:@~<>=*]+)+/?")
 REGID = re.compile(r"[ifgs]:[A-Za-z][\w.\-]*(?:@[\w.\-]+)?")

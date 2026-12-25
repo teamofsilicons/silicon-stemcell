@@ -46,6 +46,7 @@ class IsiDef:
 class Frame:
     def __init__(self, module, local=None, code=False):
         self.module, self.local, self.code = module, local, code
+        self.set_at = {}                                    # name -> the statement that last set it, to name its line
 
 
 class IsiSpace:
@@ -227,6 +228,7 @@ class Silicon:
             if kind == "ting" and what != "unknown" and not self._app_of(what):
                 self.issue("warning", f"on ting.{what}: no app in apps sends that. Apps: {', '.join(self.all_apps()) or 'none'}")
             if kind == "every":
+                self.check_unit("on every", what, h["line"], h["module"].path)
                 self.timers.append({"kind": "every", "minutes": minutes(what), "handler": h, "next": None})
             if kind == "schedule":
                 self.timers.append({"kind": "cron", "cron": str(what), "handler": h, "last": None})
@@ -249,6 +251,13 @@ class Silicon:
             self.issue("error", "stream needs the silicon's own id: an anon silicon can't own a Stream room")
         if self.app_settings.get("silicon-stream", {"activity": "off"}) != {"activity": "off"}:
             self.issue("error", "app silicon-stream: the only thing to write here is 'activity = off'")
+
+    def check_unit(self, what, v, line, file):
+        """A plain number where a length of time goes counts as minutes, as it always has. It works, and says so."""
+        if isinstance(v, (int, float)) and not isinstance(v, (bool, Duration, Count)):
+            n = text(v)
+            self.issue("warning", f"{what} {n} has no unit, so it means {n} minute{'' if v == 1 else 's'}. "
+                       f"Write {n}min to make that clear", line, file)
 
     def _suggest(self, word, options):
         import difflib
@@ -328,8 +337,8 @@ class Silicon:
         if extra:
             raise SiliconError(f"isi {d.name} has no parameter '{extra[0]}'"
                                + self._suggest(extra[0], [p for p, _ in d.params or []]))
-        given = set(local)
-        self.run_body(d.body, Frame(d.module, local))
+        given, body = set(local), Frame(d.module, local)
+        self.run_body(d.body, body)
         used = reads(d.body)
         for k in local:
             if k not in ISI_SETTINGS and k not in given and k not in used:
@@ -337,6 +346,17 @@ class Silicon:
         if name in self.isis:
             raise SiliconError(f"there are two isis called '{name}'")
         hb, ns = local.get("heartbeat"), local.get("new_session")
+        for k in ("heartbeat", "new_session", "refresh"):
+            v, s = local.get(k), body.set_at.get(k)
+            if k != "refresh":                              # a time and a message; without the message it is not used
+                v = v[0] if isinstance(v, tuple) else None
+            v = v[0] if isinstance(v, tuple) else v         # 2h and 25messages
+            e = s[2] if s else ("", )
+            while e[0] in ("tuple", "bool"):
+                e = e[1][0] if e[0] == "tuple" else e[2]
+            at = (line, self.path) if not s or e[0] == "name" and e[1] in args else (       # a value given where it is used
+                d.line if e[0] == "name" and e[1] in given else s[-1], d.module.path)
+            self.check_unit(f"isi {name}: {k}", v, *at)
         self.isis[name] = {
             "name": name, "line": line, "dir": d.module.dir,
             "model": [str(m) for m in self.as_list(local.get("model"))],
@@ -360,6 +380,8 @@ class Silicon:
         kind = s[0]
         if kind == "assign":
             self.assign(s[1], self.eval(s[2], f), f)
+            if s[1][0] == "name":
+                f.set_at[s[1][1]] = s
         elif kind == "aug":
             old, new = self.eval(s[1], f), self.eval(s[3], f)
             self.assign(s[1], self.binop(s[2], old, new), f)
@@ -876,7 +898,7 @@ class Silicon:
     def run_handler(self, h, values, session=None):
         kind, what = h["event"]
         name = {"ting": f"ting.{what}", "isi": "isi." + ".".join(what) if kind == "isi" else "", "tings": "tings",
-                "every": f"every {text(what)}m", "schedule": f"schedule(\"{what}\")", "runtime": str(what)}[kind]
+                "every": f"every {text(what)}min", "schedule": f"schedule(\"{what}\")", "runtime": str(what)}[kind]
         self.log(f"on {name}", kind="event")
         self.ctx_session = session or None
         try:

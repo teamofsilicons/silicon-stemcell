@@ -3640,7 +3640,7 @@ fn interval(value: &serde_yaml::Value, cfg: &Config, isi: &str) -> Result<Durati
         (text, 60.)
     };
     let seconds = n.trim().parse::<f64>().with_context(|| {
-        format!("interval {text:?} must be a number with an optional s, m, min or h suffix")
+        format!("interval {text:?} must be a number with an optional s, min or h suffix")
     })? * mul;
     if !seconds.is_finite() || seconds <= 0. || seconds > 315360000. {
         bail!("interval {text:?} must be positive, at most ten years");

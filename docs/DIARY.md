@@ -1,5 +1,16 @@
 # Implementation diary
 
+### Unreleased — Minutes are written `min`
+
+In `.silicon` files, minutes are now written `5min`, because `5m` can be read as meters. Every file that works today keeps working:
+
+- `5m` still means 5 minutes, and says nothing.
+- A plain `5` still means 5 minutes, and `silicon check`, `connect` and `run` now show a warning with the file and line: `heartbeat 5 has no unit, so it means 5 minutes. Write 5min to make that clear`. It is only a warning, so the silicon still starts.
+- It covers every place the language takes a length of time: `on every`, `heartbeat`, `new_session` and `refresh`. Plain numbers such as `max_calls` and `temperature` are left alone.
+- A `Duration` stays one through arithmetic, so `heartbeat = 2 * 5min, "..."` has its unit and gets no warning.
+
+The docs, the bundled silicons and Silicon's own messages now write `min`. `silicon.yaml` reads intervals as before, without the warning.
+
 ### 8.0.7 — Public activity keeps trying
 
 On 8.0.6, silicons on one device that updated together all installed `silicon-stream` at the same moment. Silicon Apps lets one install run at a time, so the others logged a warning and had no public feed until their next start. `start_activity` now tries again after 30 seconds, then 60, doubling to at most an hour, until its room opens. That also covers a start without a network. Found on four silicons on one Mac, where one of four got its feed.
