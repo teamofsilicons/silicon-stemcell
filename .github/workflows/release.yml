@@ -133,10 +133,14 @@ jobs:
           cd dist
           sha256sum silicon-*.tar.gz silicon-*.zip install.sh install.ps1 > SHA256SUMS
           cat > release-notes.md <<'NOTES'
-          Silicon 8.0.7 makes public activity start reliably. On 8.0.6, .silicon Silicons on one device that updated at the same moment could not all install silicon-stream, and the ones that lost had no public activity until their next start. A Silicon now keeps trying until its room opens.
+          Silicon 8.0.8 asks for a unit on every length of time in a .silicon file. The units are s, m, h and d, as in `heartbeat = 5m, "..."` or `on every 2h:`.
 
-          Since 8.0.6, Silicon shows everyone that a Silicon is at work. Every signed-in .silicon Silicon now streams its public activity to Silicon Stream without any setting: a few fixed phrases such as "Started working", "Thinking", "Reading a file", "Using git", "Browsing the web", "Writing" and "Finished". It names only well-known programs and public Silicon Apps, and never says which file, what the command was, who it is for, or what was written. Any signed-in account can watch with the link, which the Silicon logs when it starts.
+          Every file that works today keeps working. A plain number still counts as minutes, so `5` is still 5 minutes, and `5min` and `30sec` still work. Each now shows a short warning that names the file and line and says what to write instead. A warning never stops a Silicon. There is no unit for months, because they differ in length: `1mo` was always an error, and now it suggests days, such as `30d`.
 
-          This turns on by itself when a .silicon Silicon updates, and installs silicon-stream through Silicon Apps if it is missing. To turn it off, add an `app silicon-stream:` block with `activity = off`: https://docs.teamofsilicons.com/settings. The detailed stream set with `stream = ...` is unchanged and still reaches only the accounts it names. No configuration migration is required from 8.0.x, and silicon.yaml Silicons are unchanged. Complete macOS and Linux bundles, catalog package archives, and Windows WSL2 bundles are included. Installers preserve credentials and runtime data. Windows ARM64 remains a preview. Verify downloads against SHA256SUMS. Documentation: https://docs.teamofsilicons.com
+          You see the warnings with `silicon check`, and when a Silicon starts. No configuration migration is required from 8.0.x, and silicon.yaml Silicons are unchanged.
+
+          If you update from 8.0.5 or earlier: since 8.0.6, every signed-in .silicon Silicon streams its public activity to Silicon Stream without any setting, and any signed-in account can watch with the link. It is a few fixed phrases such as "Started working", "Reading a file" and "Finished", and never says which file, what the command was, who it is for, or what was written. To turn it off, add an `app silicon-stream:` block with `activity = off`: https://docs.teamofsilicons.com/settings.
+
+          Complete macOS and Linux bundles, catalog package archives, and Windows WSL2 bundles are included. Installers preserve credentials and runtime data. Windows ARM64 remains a preview. Verify downloads against SHA256SUMS. Documentation: https://docs.teamofsilicons.com
           NOTES
           gh release create "$RELEASE_TAG" --verify-tag --draft --title "Silicon $RELEASE_TAG" --notes-file release-notes.md silicon-*.tar.gz silicon-*.zip install.sh install.ps1 SHA256SUMS

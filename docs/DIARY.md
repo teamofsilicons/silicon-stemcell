@@ -1,6 +1,6 @@
 # Implementation diary
 
-### Unreleased — Times are written with a unit
+### 8.0.8 — Times are written with a unit
 
 The units of time in `.silicon` files are `s`, `m`, `h` and `d`, and nothing longer. Every file that works today keeps working. `silicon check`, `connect` and `run` now show a warning, with the file and line, for the older ways to write a time:
 
