@@ -29,7 +29,7 @@ isi:
         - learn.sh
         - ! ./tools.sh --include [dm, briefcase, silicon-accounts, waveform, commit, remind, hook]
         - ../memories/learnings/workers/advertising.md
-      next_refresh: 30min # time in min or shell evaluating to Xmin or a new session started, whichever is sooner. evaluated at each refresh.
+      next_refresh: 30m # time in minutes, or shell evaluating to Xm, or a new session started, whichever is sooner. evaluated at each refresh.
 
     apps:
     - dm
@@ -39,7 +39,7 @@ isi:
     - waveform
 
     heartbeat:
-      next: 13min # or shell command that evaluates to a Xmin time.
+      next: 13m # or shell command that evaluates to a Xm time.
       message: This is a heartbeat. Make it count.
 
     new_session_suggestion:
@@ -60,7 +60,7 @@ isi:
         - learn.sh
         - ! ./tools.sh --include [dm, briefcase, silicon-accounts, waveform, commit, remind, hook, worker]
         - ../memories/learnings/workers/advertising.md
-      next_refresh: 30min
+      next_refresh: 30m
     
     apps:
     - dm
@@ -70,7 +70,7 @@ isi:
     - waveform
 
     heartbeat:
-      next: 41min # or shell command that evaluates to a Xmin time.
+      next: 41m # or shell command that evaluates to a Xm time.
       message: This is a heartbeat. Make it count.
 
     new_session_suggestion:
@@ -91,7 +91,7 @@ isi:
         - learn.sh
         - ! ./tools.sh --include [dm, briefcase, silicon-accounts, waveform, commit, remind, hook]
         - ../memories/learnings/workers/advertising.md
-      next_refresh: 30min
+      next_refresh: 30m
 
     apps:
     - dm
@@ -101,7 +101,7 @@ isi:
     - waveform
 
     heartbeat:
-      next: 41min # or shell command that evaluates to a Xmin time.
+      next: 41m # or shell command that evaluates to a Xm time.
       message: This is a heartbeat. Make it count.
 
     new_session_suggestion:
@@ -119,7 +119,7 @@ isi:
         - silicon.md
         - ! cat workers/terminal.md
         - ! ./tools.sh --include [dm, briefcase, silicon-accounts, waveform, commit, remind, hook]
-      next_refresh: 30min
+      next_refresh: 30m
 
   worker.browser:
     model: fast
@@ -132,7 +132,7 @@ isi:
         - ! cat workers/browser.md
         - ../memories/learnings/workers/browser/silicon-browser.md
         - ! ./tools.sh --include [dm, briefcase, silicon-accounts, waveform, commit, remind, hook]
-      next_refresh: 30min
+      next_refresh: 30m
     
   worker.creative:
     model: design
@@ -145,7 +145,7 @@ isi:
         - ! cat workers/creative.md
         - ../memories/learnings/workers/creative/algorithm-for-creativity.md
         - ! ./tools.sh --include [dm, briefcase, silicon-accounts, waveform, commit, remind, hook]
-      next_refresh: 30min
+      next_refresh: 30m
 
 access:
   intuit: [deliberate]

@@ -57,7 +57,7 @@ on ting.dm.new:
     elif escalate(ting, to=isi.human) == skip:
         send(isi.front, ting)
 
-on every 30min:
+on every 30m:
     state["sweeps"] = (state["sweeps"] or 0) + 1
 
 on failed:

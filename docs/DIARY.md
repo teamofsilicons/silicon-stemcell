@@ -1,15 +1,15 @@
 # Implementation diary
 
-### Unreleased — Minutes are written `min`
+### Unreleased — Times are written with a unit
 
-In `.silicon` files, minutes are now written `5min`, because `5m` can be read as meters. Every file that works today keeps working:
+The units of time in `.silicon` files are `s`, `m`, `h` and `d`, and nothing longer. Every file that works today keeps working. `silicon check`, `connect` and `run` now show a warning, with the file and line, for the older ways to write a time:
 
-- `5m` still means 5 minutes, and says nothing.
-- A plain `5` still means 5 minutes, and `silicon check`, `connect` and `run` now show a warning with the file and line: `heartbeat 5 has no unit, so it means 5 minutes. Write 5min to make that clear`. It is only a warning, so the silicon still starts.
-- It covers every place the language takes a length of time: `on every`, `heartbeat`, `new_session` and `refresh`. Plain numbers such as `max_calls` and `temperature` are left alone.
-- A `Duration` stays one through arithmetic, so `heartbeat = 2 * 5min, "..."` has its unit and gets no warning.
+- A plain `5` still means 5 minutes: `heartbeat 5 has no unit, so it means 5 minutes. Write 5m to make that clear`. This covers every place the language takes a length of time: `on every`, `heartbeat`, `new_session` and `refresh`. Plain numbers such as `max_calls` and `temperature` are left alone.
+- `5min` and `5sec` still work anywhere in a file: `5min still works, but 5m is how to write it now`.
 
-The docs, the bundled silicons and Silicon's own messages now write `min`. `silicon.yaml` reads intervals as before, without the warning.
+These are only warnings, so the silicon still starts. Months have no unit, because they differ in length. `1mo` was always an error, and now it says what to do: `unknown unit 'mo' in 1mo. The units of time are s, m, h and d. For months, write days, such as 30d`.
+
+A `Duration` stays one through arithmetic, so `heartbeat = 2 * 5m, "..."` has its unit and gets no warning. `silicon.yaml` reads intervals as before, and its template now writes `30m`.
 
 ### 8.0.7 — Public activity keeps trying
 

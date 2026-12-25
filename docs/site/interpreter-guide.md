@@ -20,7 +20,7 @@ Every entry has a status:
 | Text | `"si:trainer"` | Quoted text is a string, taken as-is. | Decided |
 | Bare word | `dm`, `research`, `prompts/manager.md`, `claude/opus/latest/high` | Unquoted words are names: apps, isis, models, file paths. | Decided |
 | List | `[dm, ring, peek]` | Comma-separated values in brackets. | Decided |
-| Duration | `45s`, `13min`, `2h`, `1d` | A time span. The unit is written next to the number: `s`, `min`, `h` or `d`. **Always write the unit.** A plain `13` still counts as minutes, with a warning that suggests `13min`. The older `13m` still works. | Decided |
+| Duration | `45s`, `13m`, `2h`, `1d` | A time span. The unit is written next to the number: `s`, `m`, `h` or `d`. There is no unit for months, because months differ in length: use days, such as `30d`. **Always write the unit.** A plain `13` still counts as minutes, with a warning that suggests `13m`. | Decided |
 | Count | `50messages` | A number with its unit, written the same way as durations. | Draft |
 | Shell | `! pwd` | Runs a shell command on the device and uses what it prints as the value. | Decided |
 | Block | `isi manager:` + indented lines | The indented lines belong to the block. | Decided |
@@ -129,7 +129,7 @@ isi manager:
 | `temperature` | number, e.g. `0`, `0.5` | the model's own default (`1` on Anthropic, OpenAI and Gemini) | Lower is steadier, higher is more varied. API mode only (§6). | Decided. Draft: name |
 | `tool_use` | `auto`, `required`, `none`, or one tool's name | `auto`: the model decides | `required`: every reply calls a tool. `none`: no tools. A tool's name: that tool must be called. API mode only (§6). | Decided. Draft: name and values |
 | `parallel_tools` | `True` / `False` | `True` | `False`: at most one tool call per model reply. API mode only (§6). | Decided. Draft: name |
-| `refresh` | duration | `30min` | How often the dna is re-assembled. Only written when you need something other than 30min. | Decided: default 30min, optional. Draft: the name `refresh` |
+| `refresh` | duration | `30m` | How often the dna is re-assembled. Only written when you need something other than 30m. | Decided: default 30m, optional. Draft: the name `refresh` |
 | `talks_to` | list of isi names | `[]` | The isis this isi may message. One-way, so each isi lists its own. Replaces the yaml's `access:` block. | Draft |
 | `apps` | list of app ids | none | Extra apps for this isi only, on top of the silicon's `apps`. | Draft |
 | `heartbeat` | `duration, "message"` | none (no heartbeat) | Wakes the isi every `duration` with `message`. | Draft |
@@ -398,7 +398,7 @@ Every handler uses the same `on <event>:` form. The first word says where the ev
 | `ting.unknown` | A ting no other handler matched. | Decided |
 | `stop` | The silicon is stopping. | Draft: name. Open: what's available inside |
 | `model_change` | An isi's model changed (failover or a carbon switching it). `event.model`, `event.session` inside. Not run for `send(..., model=)` (§9). | Draft: name. Open: full list of fields |
-| `every <duration>` | `on every 10min:` runs every 10 minutes, counted from start-up. | Decided. Draft: syntax |
+| `every <duration>` | `on every 10m:` runs every 10 minutes, counted from start-up. | Decided. Draft: syntax |
 | `schedule("<cron>")` | `on schedule("0 14 * * 1-5"):` runs at those clock times, in the account's timezone (§2). | Decided. Draft: syntax |
 | `failed` | Something failed and no code was there to get the error back (below). `event.what`, `event.error`, `event.isi`, `event.session` inside. | Decided. Draft: fields |
 | `isi.<name>.failed` | The same, for one isi's runs only. | Draft |
