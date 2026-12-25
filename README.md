@@ -52,6 +52,18 @@ Declare apps under each ISI's `apps`; the interpreter installs and authenticates
 
 Start with [Install and run](https://docs.teamofsilicons.com/install). For `silicon.yaml`, the [complete guide](docs/GUIDE.md) covers configuration, flows, sessions, application contracts, and development. See [Accounts integration](ACCOUNTS.md), [Apps installation and publication](docs/APPS.md), and the [source specification](UNDERSTANDING.md). The `stemcell/` directory contains reference material; create your own configuration using the guide.
 
+## The code
+
+Each folder has a README on how it works, how to run and test it, and where it keeps data:
+
+- [src](src/README.md): the `silicon` and `si` commands and the `silicon.yaml` interpreter
+- [interpreter](interpreter/README.md): the `.silicon` interpreter
+- [windows](windows/README.md): Silicon on Windows
+- [docs](docs/README.md): the guides and docs.teamofsilicons.com
+- [scripts](scripts/README.md): building and releasing
+
+When you change code in a folder, update its README and its "Last updated" date.
+
 ```sh
 cargo build --locked --release
 cargo clippy --locked --all-targets -- -D warnings
