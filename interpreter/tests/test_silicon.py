@@ -770,6 +770,25 @@ class Stream(Case):
                           "Calling a tool", "Writing", "Finished"])
         self.assertEqual(private, events)                                          # the private stream still gets it all
 
+    def test_a_command_is_named_only_by_a_well_known_program(self):
+        from silicon import apps
+        for command, say in [("git push https://SECRET@host/SECRET.git", "Using git"),
+                             ("cd /SECRET && GIT_DIR=SECRET /usr/bin/git log | grep SECRET", "Using git"),
+                             ("/bin/zsh -lc 'npm test -- SECRET'", "Using npm"), ("bash -lc git", "Using git"),
+                             ("sudo python3 SECRET.py", "Using python"), ("dm send c:SECRET hi", "Using dm"),
+                             ("cat SECRET.env", "Reading a file"), ("rg SECRET", "Searching files"),
+                             ("./SECRET.sh git", "Running a command"), ("SECRET --token SECRET", "Running a command"),
+                             ("echo SECRET", "Running a command"), ("", "Running a command"), (None, "Running a command"),
+                             (["git", "SECRET"], "Running a command")]:
+            for title, kind in [("Bash", "other"), (str(command), "execute")]:      # Claude Code's shape, and Codex's
+                self.assertEqual(apps.doing({"sessionUpdate": "tool_call", "title": title, "kind": kind,
+                                             "rawInput": {"command": command}}), say, command)
+        self.assertEqual(apps.doing({"sessionUpdate": "tool_call", "title": "Bash", "rawInput": "SECRET"}), "Running a command")
+        started = time.time()
+        for hard in ("a/" * 5000, "A=b " * 5000, " " * 9000, ";" * 9000, "a" * 9000):
+            apps.doing({"sessionUpdate": "tool_call", "title": "Bash", "rawInput": {"command": hard}})
+        self.assertLess(time.time() - started, 1)                                  # a strange command never stalls the reader
+
     def test_public_activity_is_on_until_two_lines_turn_it_off(self):
         from unittest import mock
         from silicon import apps

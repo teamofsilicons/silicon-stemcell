@@ -1,5 +1,11 @@
 # Implementation diary
 
+### 8.0.6 — Public activity names everyday tools
+
+The public feed says a little more: `Using git`, `Using npm`, `Using dm`, `Searching files`, `Browsing the web`. When a tool call runs a command, `doing` finds the programs at the places a shell command can start (past `cd`, `VAR=x`, `sudo`, a folder, and `zsh -lc '...'`, which is how Codex runs everything) and names the first one on the fixed list `PROGRAMS`: well-known tools and public Silicon Apps. `cat`, `head` and `tail` count as reading a file, and `ls`, `find`, `grep` and `rg` as searching. A program that is not on the list is `Running a command`, so a private script's name is not shown. Still nothing is copied from the event: a phrase is looked up, never built. Only the first 2000 characters of a command are looked at.
+
+8.0.5 was tagged but not promoted on Silicon Apps; installs there go from 8.0.4 to 8.0.6.
+
 ### 8.0.5 — Public activity
 
 Every signed-in `.silicon` silicon now also shows everyone that it is at work, with nothing to set up. It owns a second Stream room, `<id> activity` (join rule `everyone`, send rule `owner`), and sends the track `public` (`text/plain`) one fixed phrase per step: `Started working`, `Thinking`, `Writing`, `Finished`, and per tool call `Reading a file`, `Running a command` and so on, or `Calling a tool`.
