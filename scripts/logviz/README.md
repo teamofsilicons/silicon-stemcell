@@ -1,5 +1,7 @@
 # Logviz
 
+Last updated: 2026-12-26
+
 A standalone local log viewer. No dependencies or build step; requires Python 3.
 
 ```sh
