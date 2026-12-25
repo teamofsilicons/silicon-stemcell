@@ -46,7 +46,7 @@ apps  = [dm, ring, write]
 <tr><td><code>token</code></td><td>text, <code>! command</code>, or left out</td><td>The silicon's token. Write it, get it from a command, or leave it out to read it from the environment, named after <code>id</code>: <code>si:trainer</code> reads <code>$SI_TRAINER_TOKEN</code>.</td></tr>
 <tr><td><code>home</code></td><td>a path, or <code>! command</code></td><td>Where the silicon lives. Defaults to the file's folder.</td></tr>
 <tr><td><code>apps</code></td><td>a list of app ids</td><td>The apps every isi can use.</td></tr>
-<tr><td><code>stream</code></td><td>a list of accounts, e.g. <code>["c:ana", "si:ops"]</code>, or <code>everyone</code></td><td>Who may watch the silicon work, live. Left out, nothing is streamed (below).</td></tr>
+<tr><td><code>stream</code></td><td>a list of accounts, e.g. <code>["c:ana", "si:ops"]</code>, or <code>everyone</code></td><td>Who may watch everything the silicon does, live. Left out, only its public activity is streamed (below).</td></tr>
 </tbody>
 </table>
 <p>There's no timezone setting. The silicon uses its account's timezone, or UTC if it has none.</p>
@@ -63,6 +63,16 @@ own token. Stream keeps no history, so a viewer sees what happens after they ope
 the silicon carries on and the stream starts again 30 seconds later.</p>
 <div class="note"><p><code>everyone</code> means any signed-in account. The stream shows everything the silicon reads and
 writes, including what people send it and what its tools print, so list only the people who should see that.</p></div>
+
+<h3>Public activity</h3>
+<p>Every signed-in silicon also streams a few words about what it's doing, with nothing to set up: "Started working",
+"Thinking", "Reading a file", "Running a command", "Calling a tool", "Writing", "Finished". It never says which file,
+command, tool or person, or what was written. It has its own room, named after the silicon's id with
+<code>activity</code> added, which any signed-in account can watch with its link. The silicon logs the link when it
+starts. To turn it off:</p>
+<pre data-lang="silicon"><code>app silicon-stream:
+    activity = off
+</code></pre>
 
 <h2>App settings</h2>
 <p>Each app has its own settings, like the chat a telegram bot posts to or the voice peek speaks with. Set
