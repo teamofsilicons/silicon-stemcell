@@ -102,30 +102,27 @@ jobs:
             commands = @('--help', 'accounts --json', 'login status --json')
             passed = $true
           } | ConvertTo-Json | Set-Content -Encoding utf8 "$PWD/dist/windows-x86_64-platform-checks.json"
-      # A normal Windows computer does not get into this state: silicon update cannot give Caddy
-      # port 80 there and changes nothing. It takes someone who opened the port to every user.
-      - name: Run the installer again on a system moved with port 80 opened by hand
+      - name: Verify that Silicon updates itself after one install
         if: matrix.target == 'x86_64-pc-windows-msvc' && steps.catalog-checks.outcome == 'success'
         timeout-minutes: 20
         shell: pwsh
         run: |
           $payload = Join-Path $env:RUNNER_TEMP 'silicon-catalog-check'
           $env:SILICON_HOME = '/home/silicon'
-          function Show-State {
-            & wsl --distribution Silicon --user root --exec sh -c 'cat /proc/sys/net/ipv4/ip_unprivileged_port_start; ls -l /home/silicon/.local/share/silicon/bin /home/silicon/.apps/bin; getcap /home/silicon/.apps/installed/silicon/bin/caddy; cat /home/silicon/.apps/installed.json; ps -axww -o pid,command | grep "daemon run"'
+          $test = & wsl --distribution Silicon --user root --exec wslpath -u "$PWD\windows\test-updates.sh"
+          $package = & wsl --distribution Silicon --user root --exec wslpath -u "$PWD\scripts\package-apps.py"
+          function Test-Step($step) {
+            & wsl --distribution Silicon --user root --exec sh $test $step $package
+            if ($LASTEXITCODE -ne 0) { throw "Step $step failed (see above)." }
           }
-          & wsl --distribution Silicon --user root --exec sysctl -w net.ipv4.ip_unprivileged_port_start=80
+          Test-Step installed
+          Test-Step older
           & "$payload/silicon.exe" update
-          if ($LASTEXITCODE -ne 0) { Show-State; throw 'silicon update failed.' }
-          & wsl --distribution Silicon --user root --exec sysctl -w net.ipv4.ip_unprivileged_port_start=1024
+          if ($LASTEXITCODE -ne 0) { throw 'silicon update failed.' }
+          Test-Step updated
+          Test-Step new-caddy
           & "$payload/install.ps1" -PayloadRoot $payload -Version (Get-Content -LiteralPath "$payload/VERSION" -Raw).Trim() -Prefix "$env:RUNNER_TEMP/silicon-install" -NoPath -NoService
-          Show-State
-          $link = & wsl --distribution Silicon --user root --exec readlink /home/silicon/.local/share/silicon/bin/silicon
-          if ($link -ne '/home/silicon/.apps/bin/silicon') { throw "The installer went back to the bundle: $link" }
-          & wsl --distribution Silicon --user root --exec sh -c '[ "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)" = 1024 ] && getcap /home/silicon/.apps/installed/silicon/bin/caddy | grep cap_net_bind_service=ep && ! ls /etc/sudoers.d | grep silicon'
-          if ($LASTEXITCODE -ne 0) { throw 'Caddy cannot use port 80, or the installer left a permission behind.' }
-          & "$payload/silicon.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw 'Silicon does not run after the second install.' }
+          Test-Step updated
       - name: Report unavailable Windows catalog verification
         if: matrix.target == 'x86_64-pc-windows-msvc' && steps.catalog-checks.outcome != 'success'
         shell: pwsh

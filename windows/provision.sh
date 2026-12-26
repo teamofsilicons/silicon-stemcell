@@ -74,8 +74,8 @@ run 'could not apply Ubuntu updates' apt-get upgrade -y -qq --with-new-pkgs -o D
 run 'could not install Silicon dependencies' apt-get install -y -qq ca-certificates curl libcap2-bin python3 git
 prefix=/home/silicon/.local/share/silicon
 runtime="$prefix/lib/silicon"
-# After `silicon update` Silicon is the Silicon Apps package in /home/silicon. It stays that:
-# Silicon Apps updates it below, and the old bundle stays unused.
+# After the last step below Silicon is the Silicon Apps package in /home/silicon. It stays
+# that: Silicon Apps updates it, and the old bundle stays unused.
 packaged=false
 [ "$(readlink "$prefix/bin/silicon" 2>/dev/null)" != /home/silicon/.apps/bin/silicon ] || packaged=true
 # Where `silicon update` links a command, as in install.sh.
@@ -274,31 +274,6 @@ chmod 644 "$bootstrap/install-apps.sh"
 in_turn runuser -u silicon -- env HOME=/home/silicon sh "$bootstrap/install-apps.sh" --home /home/silicon --no-path --no-startup || fail 'could not install Silicon Apps in WSL (its error is above)'
 rm -rf "$bootstrap"
 trap - EXIT HUP INT TERM
-# Update the package as the silicon user. Its install script gives a new Caddy port 80 with
-# sudo, which that user cannot use, and skips this while the port is open to every user. All
-# WSL systems on this computer share that setting, so it is open for this one install only.
-ports=/proc/sys/net/ipv4/ip_unprivileged_port_start
-update_package() {
-    port_start=$(cat "$ports")
-    trap 'printf "%s\n" "$port_start" > "$ports"' EXIT HUP INT TERM
-    [ "$port_start" -le 80 ] || echo 80 > "$ports"
-    package_status=0
-    runuser -u silicon -- env HOME=/home/silicon /home/silicon/.apps/bin/silicon-apps --home /home/silicon install silicon --yes || package_status=$?
-    printf '%s\n' "$port_start" > "$ports"
-    trap - EXIT HUP INT TERM
-    return "$package_status"
-}
-if [ "$packaged" = true ]; then
-    in_turn update_package || fail 'could not update Silicon through Silicon Apps (its error is above)'
-    caddy=$(package_target caddy)
-    [ -f "$caddy" ] && [ "$(readlink -f "$caddy")" = "$caddy" ] || fail "$caddy is missing or a link, so it got no permission for port 80"
-    run 'could not grant Caddy port 80 permission' /usr/sbin/setcap cap_net_bind_service=ep "$caddy"
-    /usr/sbin/getcap "$caddy" | grep -q ' cap_net_bind_service=ep$' || fail "$caddy did not keep its permission for port 80"
-    for binary in silicon si omnid silicon-omni omni so caddy; do
-        target=$(package_target "$binary")
-        [ ! -x "$target" ] || ln -sfn "$target" "$prefix/bin/$binary"
-    done
-fi
 for app in iam honeycomb spacestation dm briefcase waveform commit remind hook; do
     path="$prefix/bin/$app"
     if [ -L "$path" ] && [ "$(readlink "$path")" = "../lib/silicon/current/bin/$app" ]; then rm "$path"; fi
@@ -336,4 +311,35 @@ chown silicon:silicon "$marker.new.$$"
 chmod 600 "$marker.new.$$"
 run 'could not record the Windows logon task for the interpreter' mv -f "$marker.new.$$" "$marker"
 printf '%s\n' "$version" > /opt/silicon/windows-version
+# Silicon Apps installs updates as the silicon user, but only root can give Caddy port 80. So
+# the package is installed here, once, and its Caddy gets the permission. Later updates keep
+# that Caddy, and the permission with it, for as long as it does not change.
+# While the port is open to every user the package's install script asks for no permission.
+# All WSL systems on this computer share that setting, so it is open for this install only.
+ports=/proc/sys/net/ipv4/ip_unprivileged_port_start
+install_package() {
+    port_start=$(cat "$ports")
+    trap 'printf "%s\n" "$port_start" > "$ports"' EXIT HUP INT TERM
+    [ "$port_start" -le 80 ] || echo 80 > "$ports"
+    package_status=0
+    runuser -u silicon -- env HOME=/home/silicon /home/silicon/.apps/bin/silicon-apps --home /home/silicon install silicon --yes || package_status=$?
+    printf '%s\n' "$port_start" > "$ports"
+    trap - EXIT HUP INT TERM
+    return "$package_status"
+}
+move_to_package() {
+    in_turn install_package || return 1
+    caddy=$(package_target caddy)
+    if [ "$(readlink -f "$caddy")" != "$caddy" ] || [ "$(stat -c '%F %U %h' "$caddy")" != 'regular file silicon 1' ]; then
+        printf 'Silicon WSL provisioning: %s is not the plain file that Silicon Apps installs, so it gets no permission for port 80\n' "$caddy" >&2
+        return 1
+    fi
+    /usr/sbin/setcap cap_net_bind_service=ep "$caddy" || return 1
+    /usr/sbin/getcap "$caddy" | grep -q ' cap_net_bind_service=ep$' || return 1
+    for binary in silicon si omnid silicon-omni omni so caddy; do
+        target=$(package_target "$binary")
+        [ ! -x "$target" ] || ln -sfn "$target" "$prefix/bin/$binary" || return 1
+    done
+}
+move_to_package || printf 'Silicon WSL provisioning: %s\n' 'Silicon works, but Silicon Apps could not install its newest version (the error is above), so Silicon does not update itself. Run the same PowerShell command again later.' >&2
 printf 'Silicon %s installed. Project home: /home/silicon; Windows files: /mnt/c.\n' "$version"

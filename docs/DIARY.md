@@ -11,11 +11,9 @@ Silicon Apps's updater (`silicon-apps daemon run`) installs new versions of Sili
 - **After `silicon update`.** `<prefix>/bin/silicon-apps` kept pointing at the old bundle's copy, which nothing updated. It now moves to `~/.apps/bin` with the other commands, and a start repairs a bundle that moved earlier.
 - **Installers.** `install.sh` and `windows/provision.sh` accept a bundle that `silicon update` moved, and update the package instead of the bundle. A link that neither made is still refused. Silicon Apps does one install at a time, so they wait when its updater is busy. They no longer pass `--server` to Silicon Apps, which knows its own address.
 - **.silicon files on a moved bundle.** `<prefix>/bin/silicon` is then a link to a link, and the interpreter was looked for after only the first one. On macOS this meant that no `.silicon` file started through that command. All links are followed now.
+- **Windows.** `silicon update` could not move a bundle to the package there: Silicon Apps installs as the Linux user `silicon`, and giving Caddy port 80 takes root. `provision.sh`, which runs as root, now does the move itself and gives the new Caddy the permission. Later updates run as `silicon` and keep that Caddy, and its permission, while it does not change. A release with a new Caddy is refused, the old version stays, and the message names the PowerShell command. If the move fails, the bundle keeps working and the installer says so.
 
-Not solved:
-
-- On Linux, an updater that a service started belongs to that service, so stopping the service stops it until the next start.
-- On Windows, `silicon update` cannot move a bundle to the package. Silicon Apps installs as the user `silicon`, and giving Caddy port 80 takes `sudo` with a password there. `install.ps1` stays the way to update.
+Not solved: on Linux, an updater that a service started belongs to that service, so stopping the service stops it until the next start.
 
 `scripts/test-installs.py` tests this on GitHub's machines with real releases: updates from 6.1.0 to 8.0.8, the installers run again, and restarts with and without a network.
 

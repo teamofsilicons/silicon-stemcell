@@ -137,7 +137,7 @@ jobs:
 
           Silicon Apps has a small updater that installs new versions. Until now nothing started it again after a restart of the computer, so a Silicon could stay on an old version for good. Now every start of Silicon makes sure the updater runs, for silicon.yaml and for .silicon files. This happens in the background and never delays a start. If you turned the updater off, it stays off.
 
-          What to do: run `silicon update` once. That is enough from 7.0.0 or later. If you still have 6.1.0 or older, run the installer of this release first and then `silicon update`, because those versions cannot switch to Silicon Apps by themselves. On Windows, run install.ps1 of this release again, as for every new version.
+          What to do: run `silicon update` once. That is enough from 7.0.0 or later. If you still have 6.1.0 or older, run the installer of this release first and then `silicon update`, because those versions cannot switch to Silicon Apps by themselves. On Windows, run the PowerShell command of this release once: it sets up automatic updates. It is needed once more when a release brings a new Caddy, the web server inside Silicon.
 
           Also fixed: the installers can be run again after `silicon update`; they used to stop with "not managed by this installer" or "unmanaged executable". After `silicon update`, the `silicon-apps` command beside Silicon is now one that gets updates too, and .silicon files work through the old `silicon` command on macOS. No configuration migration is required from 8.0.x.
 

@@ -11,15 +11,16 @@ Silicon needs Linux or macOS, so on Windows it runs inside its own WSL2 system n
 | `launcher/` | Windows | small Rust programs: `silicon.exe`, the other command names, and `silicon-service.exe` |
 | `launch.sh` | Linux | starts the real command for `silicon.exe` |
 | `provision.sh` | Linux, as root | installs or updates everything inside the `Silicon` system |
+| `test-updates.sh` | GitHub's test machines | checks that updates work after one install |
 | `interop.sh` | Linux | checks that Linux can start Windows programs, and repairs it |
 | `open-url.ps1` | Windows | opens a web address in the Windows browser |
 | `package.ps1` | GitHub's build machine | builds the release files |
 
 ## How it works
 
-**Installing.** `install.ps1` checks WSL2, creates the `Silicon` system and runs `provision.sh` in it. That script updates Ubuntu, checks and unpacks the Linux release, installs Silicon Apps, and records whether Windows starts the interpreter at logon.
+**Installing.** `install.ps1` checks WSL2, creates the `Silicon` system and runs `provision.sh` in it. That script updates Ubuntu, checks and unpacks the Linux release, installs Silicon Apps and hands Silicon over to it, and records whether Windows starts the interpreter at logon.
 
-If Silicon was moved to a Silicon Apps package in `/home/silicon/.apps`, `provision.sh` leaves the unpacked release alone and updates that package. `silicon update` makes that move only when port 80 is open to every user, because Silicon Apps cannot give Caddy its permission here.
+**Updating.** As its last step `provision.sh` installs Silicon as a Silicon Apps package in `/home/silicon/.apps`, and gives the Caddy in it permission for port 80. That takes root. Later updates run as the Linux user `silicon` and keep that Caddy while it does not change. A new Caddy needs `install.ps1` once more. If this step fails, the unpacked release keeps working.
 
 **Running a command.** `silicon.exe` passes the command to `launch.sh`, with its arguments, the current folder and the app settings. `launch.sh` translates Windows paths, checks that the Silicon's folder is on the Linux disk, and starts the Linux program.
 
@@ -33,7 +34,7 @@ These work on any computer with Rust:
 cargo check --manifest-path windows/launcher/Cargo.toml --locked
 cargo clippy --manifest-path windows/launcher/Cargo.toml --locked --all-targets -- -D warnings
 bash -n windows/launch.sh
-sh -n windows/provision.sh windows/interop.sh
+sh -n windows/provision.sh windows/interop.sh windows/test-updates.sh
 ```
 
 Real Windows tests run on GitHub in [windows.yml](../.github/workflows/windows.yml). It takes the Linux release files of an earlier build, so start it through the [release workflow](../scripts/README.md).

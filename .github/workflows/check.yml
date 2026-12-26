@@ -50,4 +50,4 @@ jobs:
           cargo check --manifest-path windows/launcher/Cargo.toml --locked
           cargo clippy --manifest-path windows/launcher/Cargo.toml --locked --all-targets -- -D warnings
           bash -n windows/launch.sh
-          sh -n windows/provision.sh windows/interop.sh
+          sh -n windows/provision.sh windows/interop.sh windows/test-updates.sh

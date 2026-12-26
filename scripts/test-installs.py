@@ -468,8 +468,8 @@ def reinstall():
         c.old('8.0.4')
         with c.busy(12):
             done = c.run('sh', SOURCE / 'install.sh')
-        check(done.returncode == 0 and c.version() == current and c.on_package(), 'every command is the package now')
         c.record(f'installer of {NEW}', done.returncode)
+        check(done.returncode == 0 and c.version() == current and c.on_package(), 'every command is the package now')
         c.end()
 
 
@@ -594,7 +594,7 @@ def provision():
     c.env, workdir = dict(os.environ), c.root
     look = lambda *command: subprocess.run(['sudo', *command], capture_output=True, text=True).stdout.strip()
     port = lambda: look('cat', '/proc/sys/net/ipv4/ip_unprivileged_port_start')
-    rules = look('ls', '/etc/sudoers.d')
+    before = port(), look('ls', '/etc/sudoers.d')
     links = lambda: {name: look('readlink', str(c.prefix / 'bin' / name)) for name in COMMANDS}
 
     def run(*command):
@@ -610,33 +610,38 @@ def provision():
         return run('sh', str(SOURCE / 'windows/provision.sh'), str(payload), digest, f'v{NEW}', '/mnt/powershell.exe',
                    'opener.ps1', 'none', 'Silicon Interpreter S-1-5-21-1')
 
-    for step in ('a new system', 'the same again'):
-        done = install()
-        check(done.returncode == 0 and 'stand-in' in done.stdout and links()['silicon'] == '../lib/silicon/current/bin/silicon', step)
-    update = ('runuser', '-u', 'silicon', '--', 'env', 'HOME=/home/silicon', str(c.prefix / 'bin/silicon'), 'update')
-    done = run(*update)
-    check(done.returncode != 0 and 'Caddy needs permission' in done.stdout and links()['silicon'] == '../lib/silicon/current/bin/silicon',
-          'silicon update cannot give Caddy port 80 there, and changes nothing')
-    # No normal Windows computer gets further. This one opened the port to every user first.
-    closed = port()
-    run('sysctl', '-w', 'net.ipv4.ip_unprivileged_port_start=80')
-    done = run(*update)
-    check(done.returncode == 0 and links()['silicon'] == '/home/silicon/.apps/bin/silicon', 'with port 80 open to all, it moves')
-    run('sysctl', '-w', f'net.ipv4.ip_unprivileged_port_start={closed}')        # as it is after the next restart
-    cleaned = lambda: port() == closed and look('ls', '/etc/sudoers.d') == rules
-    run('ln', '-sfn', '/usr/bin/true', '/home/silicon/.apps/bin/si')            # the package refuses to replace that
+    def step(name):
+        check(run('sh', str(SOURCE / 'windows/test-updates.sh'), name, str(SOURCE / 'scripts/package-apps.py')).returncode == 0,
+              f'windows/test-updates.sh {name}')
+        check((port(), look('ls', '/etc/sudoers.d')) == before, 'port 80 is closed again, and sudo has no new rule')
+
+    # The move to the package fails: the network is gone at that moment.
+    script(c.shims / 'runuser', '#!/bin/sh\ncase " $* " in *" install silicon "*) echo "no network" >&2; exit 1 ;; esac\nexec /usr/sbin/runuser "$@"\n')
     done = install()
-    check(done.returncode != 0 and 'Cannot expose si' in done.stdout and links()['silicon'] == '/home/silicon/.apps/bin/silicon',
-          'a package that does not install is said, and the old one stays')
-    check(cleaned(), 'port 80 is closed again after that, and sudo got no new rule')
-    run('ln', '-sfn', '/home/silicon/.apps/installed/silicon/bin/si', '/home/silicon/.apps/bin/si')
+    check(done.returncode == 0 and 'Silicon does not update itself' in done.stdout and links()['silicon'] == '../lib/silicon/current/bin/silicon'
+          and look(str(c.prefix / 'bin/silicon'), '--version') == f'silicon {NEW}', 'without the move, the installer finishes and the bundle works')
+    check((port(), look('ls', '/etc/sudoers.d')) == before, 'port 80 is closed again, and sudo has no new rule')
+    (c.shims / 'runuser').unlink()
+
+    done = install()
+    check(done.returncode == 0 and 'stand-in' in done.stdout and 'does not update itself' not in done.stdout, 'one install is enough')
+    step('installed')
+    step('older')
+    done = run('runuser', '-u', 'silicon', '--', 'env', 'HOME=/home/silicon', str(c.prefix / 'bin/silicon'), 'update')
+    check(done.returncode == 0, 'silicon update')
+    step('updated')
+    step('new-caddy')
+    check(install().returncode == 0, 'the installer brings the new Caddy')
+    step('updated')
+
     run('ln', '-sfn', '../lib/silicon/current/bin/omni', str(c.prefix / 'bin/omni'))   # as 7.0.6 left it
+    run('ln', '-sfn', '/usr/bin/true', '/home/silicon/.apps/bin/si')                    # the package refuses to replace that
     done = install()
-    check(done.returncode == 0 and links()['silicon'] == '/home/silicon/.apps/bin/silicon'
-          and links()['omni'] == '/home/silicon/.apps/installed/silicon/bin/omni', 'a moved system is accepted and stays moved')
-    check(look('getcap', '/home/silicon/.apps/installed/silicon/bin/caddy').endswith('cap_net_bind_service=ep'),
-          'its Caddy may use port 80')
-    check(cleaned(), 'port 80 is closed again, and sudo got no new rule')
+    check(done.returncode == 0 and 'Cannot expose si' in done.stdout and 'Silicon does not update itself' in done.stdout
+          and links()['silicon'] == '/home/silicon/.apps/bin/silicon', 'a package that does not install is said, and the old one stays')
+    run('ln', '-sfn', '/home/silicon/.apps/installed/silicon/bin/si', '/home/silicon/.apps/bin/si')
+    check(install().returncode == 0 and links()['omni'] == '/home/silicon/.apps/installed/silicon/bin/omni', 'the old links follow the package')
+    step('updated')
     run('ln', '-sfn', '/usr/bin/true', str(c.prefix / 'bin/omni'))
     done = install()
     check(done.returncode != 0 and 'unmanaged executable at' in done.stdout and links()['omni'] == '/usr/bin/true',

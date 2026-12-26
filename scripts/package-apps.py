@@ -73,6 +73,10 @@ if [ "$(uname -s)" = Linux ]; then
                     sudo -n setcap cap_net_bind_service=ep "$caddy" || true
                 fi
             fi
+            if ! capable "$caddy" && [ -x /opt/silicon/launch ]; then
+                echo "This version of Silicon has a new Caddy, and only the Windows installer can give it port 80. Run this once in PowerShell on Windows: irm https://github.com/teamofsilicons/silicon-stemcell/releases/latest/download/install.ps1 | iex   Until then the version you have stays and keeps working." >&2
+                exit 1
+            fi
             if ! capable "$caddy"; then
                 echo "Caddy needs permission to bind local port 80. Install libcap tools, run sudo -v, then retry silicon-apps install silicon. The installer needs: sudo setcap cap_net_bind_service=ep '$caddy'. The previous package is restored on failure." >&2
                 exit 1

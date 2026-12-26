@@ -4,12 +4,11 @@ name: Test installs and updates
 # that are thrown away. scripts/test-installs.py has the cases.
 on:
   workflow_dispatch:
-  push: # temporary, while the branch is built
-    branches: [release/8.0.9]
   pull_request:
     paths:
       - install.sh
       - windows/provision.sh
+      - windows/test-updates.sh
       - scripts/package-apps.py
       - scripts/test-installs.py
       - src/update.rs
