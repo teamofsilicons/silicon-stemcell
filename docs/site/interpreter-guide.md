@@ -42,6 +42,11 @@ It should read like config, even to a non-dev.
 | `apps` | list of app ids | `[]` | Apps every isi in the silicon can use. | Decided |
 | `stream` | list of accounts `["c:ana", "si:ops"]`, or `everyone` | none: only public activity is streamed | Who may watch everything the silicon does, live on Silicon Stream (below). | Draft |
 
+**Signing in.** At its start, a silicon with a token signs in to Silicon Accounts and to its apps. What can't sign in then,
+because a server is down or there is no network, is tried again until it can: after about 5 seconds, then with growing
+pauses of up to 5 minutes. The silicon runs meanwhile, and its DMs arrive once it is signed in. Only a token that
+Accounts refuses is not tried again: correct it, then start the silicon again.
+
 **Streaming.** With `stream` set, a running silicon owns a Silicon Stream room named after its `id` and sends its
 log there, one frame per line, on the track `activity` (`text/plain`): sends and replies (first line), tool calls,
 events, app calls, warnings and errors. Everything else goes on the track `events` as JSON, one object per line: each log line (`{"kind":"log","line"}`) and every omni event of every isi session (`{"kind":"omni","session":"intuit:main","update"}`): the full prompt, reply text as it is written, thoughts, tool calls with their input and output, and how the turn ended. Long strings are cut to 8000 characters. The room's join rule is the list (or `everyone`: any signed-in account);

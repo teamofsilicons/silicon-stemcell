@@ -244,8 +244,9 @@ def summary(rt, port):
     if "stream" in rt.main.env:
         lines.append(f"  stream   {rt.stream_url or ('not started; the log above says why' if rt.app_home else 'not started: the silicon is not signed in (no token)')}")
     if rt.id != "anon" and not rt.signed_in and rt.all_apps():
-        lines.append(f"  This silicon is not signed in, so its apps can't act as {rt.id}. Give it a token: a `token = ! command` "
-                     "line, or $SI_<NAME>_TOKEN.")
+        lines.append(f"  This silicon is not signed in, so its apps can't act as {rt.id}. " +
+                     ("The log above says why." if rt.app_home else
+                      "Give it a token: a `token = ! command` line, or $SI_<NAME>_TOKEN."))
     return "\n".join(lines)
 
 
