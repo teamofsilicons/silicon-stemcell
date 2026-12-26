@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Install, update and restart Silicon the way people do: test-installs.py CASE PACKAGES
 
-It downloads real releases, starts background programs and kills them, so it runs only on GitHub's
-machines (.github/workflows/installs.yml). PACKAGES holds what that workflow builds from this checkout: the
-bundle and the catalog package. Each case works in a new home folder and adds what it saw to the job's summary.
+It downloads real releases, starts background programs and kills them, so it runs on GitHub's machines
+(.github/workflows/installs.yml). PACKAGES holds what that workflow builds from this checkout: the bundle and the
+catalog package. Each case works in a new home folder and adds what it saw to the job's summary.
+
+`--here` as a third word runs it on a Mac of ours, for days when GitHub has none. Everything then stays in new
+folders in /tmp, also after a failure, and only programs from those folders are killed. The service of a .silicon
+file needs the real home folder, so that part is left out.
 """
 import contextlib
 import fcntl
@@ -24,6 +28,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 MAC = sys.platform == 'darwin'
+HERE = os.environ.get('GITHUB_ACTIONS') != 'true'
+SUMMARY = os.environ.get('GITHUB_STEP_SUMMARY', os.devnull)
 SOURCE = Path(__file__).resolve().parent.parent
 TARGET = {'arm64': 'aarch64', 'aarch64': 'aarch64', 'x86_64': 'x86_64'}[platform.machine()] + (
     '-apple-darwin' if MAC else '-unknown-linux-gnu')
@@ -109,9 +115,12 @@ def catalog_version():
 
 class Computer:
     """A home folder with Silicon in it, as far as Silicon can tell a computer of its own."""
+    all = []
 
     def __init__(self, name, home=None):
+        assert not (HERE and home), 'the real home folder is only for machines that are thrown away'
         self.name = name
+        Computer.all.append(self)
         # Short, because the path of a socket has to fit in about 100 characters.
         self.root = Path(tempfile.mkdtemp(prefix='si-', dir='/tmp')).resolve()
         self.home, self.shims = home or self.root / 'home', self.root / 'shims'
@@ -228,7 +237,7 @@ class Computer:
         row = [self.name, step, str(exit_code), self.version(), shown, listed(self.home), listed(self.prefix),
                ' and '.join(runs) or 'none']
         print('| ' + ' | '.join(row) + ' |', flush=True)
-        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+        with open(SUMMARY, 'a') as f:
             f.write('| ' + ' | '.join(row) + ' |\n')
 
     # Running
@@ -278,7 +287,11 @@ class Computer:
 
     def end(self):
         self.restart_computer()
-        subprocess.run(['sudo', 'rm', '-rf', str(self.root)], check=False)
+        if HERE:
+            shutil.rmtree(self.root, ignore_errors=True)
+        else:
+            subprocess.run(['sudo', 'rm', '-rf', str(self.root)], check=False)
+        Computer.all.remove(self)
 
 
 def processes():
@@ -563,6 +576,9 @@ def dot_silicon():
 
     # Its own launchd or systemd service, which starts it again when it dies. The service managers know only the
     # real home folder, so this one uses it.
+    if HERE:
+        print('left out here: .silicon file, as a service')
+        return
     c = moved('.silicon file, as a service', home=Path.home())
     (c.home / 'desk.silicon').write_text(DESK)
     if not MAC:
@@ -602,7 +618,7 @@ def provision():
         print('$ ' + ' '.join(command), flush=True)
         done = subprocess.run(['sudo', 'env', path, *command], cwd=workdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         print(done.stdout + f'[exit {done.returncode}]\n{links()}', flush=True)
-        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+        with open(SUMMARY, 'a') as f:
             f.write(f'| windows/provision.sh | {" ".join(command)[:60]} | {done.returncode} | '
                     f'{look(str(c.prefix / "bin/silicon"), "--version")} | {links()["silicon"]}, {links()["omni"]} | | | |\n')
         return done
@@ -653,13 +669,19 @@ CASES = {'reinstall': reinstall, 'strict-installer': strict_installer, 'restart'
          'provision': provision}
 
 if __name__ == '__main__':
-    if os.environ.get('GITHUB_ACTIONS') != 'true':
+    if HERE and not (MAC and sys.argv[3:] == ['--here'] and sys.argv[1] != 'provision'):
         sys.exit('This stops and starts background programs. Run it on GitHub: .github/workflows/installs.yml')
     case, PACKAGES = sys.argv[1], Path(sys.argv[2]).resolve()
-    with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+    with open(SUMMARY, 'a') as f:
         f.write('| Computer | Step | Exit | Version | Commands in the prefix | List in the home | List in the bundle | Updater runs for |\n'
                 '|---|---|---|---|---|---|---|---|\n')
-    if case.startswith('update-'):
-        update_from(case.removeprefix('update-'))
-    else:
-        CASES[case]()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit('stopped'))
+    try:
+        if case.startswith('update-'):
+            update_from(case.removeprefix('update-'))
+        else:
+            CASES[case]()
+    finally:
+        if HERE:                                                # GitHub throws the machine away
+            for computer in list(Computer.all):
+                computer.end()

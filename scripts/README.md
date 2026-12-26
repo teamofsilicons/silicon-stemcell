@@ -11,7 +11,7 @@ Last updated: 2026-12-26
 | `check.yml` | every pull request and every merge to `main` | tests, lint and script checks on Linux and macOS |
 | `release.yml` | a pushed `v*` tag, or by hand | builds all platforms and makes a draft release |
 | `windows.yml` | called by `release.yml` | builds and tests the Windows files |
-| `installs.yml` | by hand, before a release and when installing or updating changes | installs old versions, updates and restarts them on Linux and macOS |
+| `installs.yml` | by hand, before a release and when installing or updating changes | installs old versions, updates and restarts them on Linux and macOS; `system` runs only one of them |
 
 ## How a release works
 
@@ -26,7 +26,7 @@ Last updated: 2026-12-26
 
 ## Testing installs and updates
 
-`test-installs.py` does what people do: it installs a released version, runs `silicon update` or the new installer, and "restarts the computer" by killing everything it started. `installs.yml` builds a package from the branch and runs each case on a machine of its own. The job's summary shows, for every step, the version, where each command points, what Silicon Apps has on its list, and whether its updater runs. It refuses to run anywhere but on GitHub, because it starts and stops background programs.
+`test-installs.py` does what people do: it installs a released version, runs `silicon update` or the new installer, and "restarts the computer" by killing everything it started. `installs.yml` builds a package from the branch and runs each case on a machine of its own. The job's summary shows, for every step, the version, where each command points, what Silicon Apps has on its list, and whether its updater runs. It refuses to run anywhere but on GitHub, because it starts and stops background programs. With `--here` it runs on a Mac of ours, when GitHub has none: everything stays in new folders in `/tmp`, and the service of a `.silicon` file is left out, because it needs the real home folder.
 
 ## Reading a log
 
