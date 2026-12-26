@@ -21,7 +21,7 @@ Each running `.silicon` file is one process. It is separate from the [silicon.ya
 
 1. [lang.py](silicon/lang.py) turns the file into a tree. Nothing runs yet.
 2. [runtime.py](silicon/runtime.py) loads the tree: settings, ISIs, imports and event handlers.
-3. [apps.py](silicon/apps.py) signs in to Silicon Accounts and to each app, watches DM for new messages, and streams activity to Silicon Stream.
+3. [apps.py](silicon/apps.py) signs in to Silicon Accounts and to each app, and keeps trying while one is down. It watches DM for new messages, and streams activity to Silicon Stream.
 4. The main loop in `runtime.py` takes one event at a time, from DM, a timer, a finished turn or a local request, and runs the handlers that match.
 5. [omni.py](silicon/omni.py) sends messages to the models through the Omni daemon's socket.
 

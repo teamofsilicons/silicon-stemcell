@@ -1,5 +1,17 @@
 # Implementation diary
 
+### Next release — A silicon signs in once the servers are back
+
+A `.silicon` silicon signed in only once, at its start. If Silicon Accounts or an app was down in that minute, it ran on without them: no DMs and no activity until someone started it again.
+
+- **It keeps trying.** `connect` in `apps.py` makes one try as before. If something is missing, a thread goes on with just that: Accounts, single apps, the `stream` room. The pauses grow from 5 seconds to 5 minutes, and each is up to a quarter shorter by chance, so that silicons that lost a server together don't all come back in the same second. Each reason is in the log once.
+- **A wrong token is not tried again.** `invalid_credentials` and `invalid_input` stay wrong, and Accounts locks the sign-in for a minute after 10 wrong tries.
+- **Never as someone else.** The silicon's own `SILICON_HOME` for apps was set only after the sign-in. Without it, an app used whatever sign-in the computer's user has. It is now set before the first try.
+- **A command that hangs** for 60 seconds, or is missing, is a failed try. Before, it ended the start, or silently the thread that watches DM.
+- **Both streams hear omni.** The private room can now open after the public one, so neither replaces the other's listener.
+
+`silicon.yaml` is not affected: it checks each app again every 10 minutes.
+
 ### 8.0.9 — The updater comes back
 
 Silicon Apps's updater (`silicon-apps daemon run`) installs new versions of Silicon. The installers start it without a login entry, so it was gone after the first restart of the computer, and nothing brought it back.

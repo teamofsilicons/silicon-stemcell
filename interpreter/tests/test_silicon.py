@@ -917,6 +917,15 @@ class Stream(Case):
             apps.doing({"sessionUpdate": "tool_call", "title": "Bash", "rawInput": {"command": hard}})
         self.assertLess(time.time() - started, 1)                                  # a strange command never stalls the reader
 
+    def test_both_streams_hear_omni_whichever_opens_first(self):
+        from silicon import apps
+        rt = self.inline('id = "si:t"\n')
+        rt.omni.on_event, heard = None, []
+        for name in ("public", "private"):
+            apps.listen(rt, lambda sid, update, name=name: heard.append((name, update)))
+        rt.omni.on_event("s", "hi")
+        self.assertEqual(heard, [("public", "hi"), ("private", "hi")])
+
     def test_public_activity_is_on_until_two_lines_turn_it_off(self):
         from unittest import mock
         from silicon import apps
@@ -930,6 +939,125 @@ class Stream(Case):
             self.assertEqual([c.kwargs["target"] for c in thread.call_args_list], [apps.start_activity] if started else [])
         for wrong in ("activity = no", "activty = off", "activity = off\n    room = x"):   # a slip must not leave it on unsaid
             self.assertTrue(any("activity = off" in e for e in self.errors(self.inline(f'id = "si:t"\napp silicon-stream:\n    {wrong}\n'))), wrong)
+
+
+# Stands in for silicon-accounts and for every app: what is named in the file "down" beside it answers 502.
+FAKE_ACCOUNTS = '''import json, os, sys, time
+here, name, args = os.path.dirname(sys.argv[0]), os.path.basename(sys.argv[0]), sys.argv[1:]
+args = args[2:] if args[0] == "--home" else args
+down = open(os.path.join(here, "down")).read().split()
+with open(os.path.join(here, "calls"), "a") as f:
+    f.write(name + " " + " ".join(args) + "\\n")
+if name in down or name + ":wrong" in down:
+    wrong = name + ":wrong" in down and "--stk-stdin" in args
+    print(json.dumps({"error": {"code": "invalid_credentials", "message": "That is not the key."} if wrong else
+                      {"code": "http_502", "message": "the service answered 502"}}))
+    sys.exit(1)
+if args[:1] == ["inbox"]:
+    print(json.dumps({"type": "message", "event_id": "e1", "message": {"sender": {"id": "c:ada", "uuid": "u-ada"}, "message": "hi"}}), flush=True)
+    time.sleep(600)
+elif "--app" in args:
+    print("a-short-lived-token")
+else:
+    print(json.dumps({"authenticated": True, "id": "si:t", "uuid": "u-me"}))
+'''
+
+
+class SignIn(Case):
+    def device(self, *down):
+        """silicon-accounts, dm and ting on PATH, with those in `down` out of order. Returns what sets who is."""
+        from unittest import mock
+        from silicon import apps
+        self.bin = tempfile.mkdtemp(prefix="silicon-bin-")
+        for name in ("silicon-accounts", "dm", "ting"):
+            with open(os.path.join(self.bin, name), "w") as f:
+                f.write(f"#!{sys.executable}\n" + FAKE_ACCOUNTS)
+            os.chmod(os.path.join(self.bin, name), 0o755)
+
+        def now_down(*names):
+            with open(os.path.join(self.bin, "new"), "w") as f:
+                f.write(" ".join(names))
+            os.replace(os.path.join(self.bin, "new"), os.path.join(self.bin, "down"))
+        now_down(*down)
+        for patch in (mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + os.environ["PATH"]}),
+                      mock.patch.object(apps, "ACCOUNTS", os.path.join(self.bin, "silicon-accounts")),
+                      mock.patch.object(apps, "pauses", lambda: iter([0.05] * 2000))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return now_down
+
+    def calls(self, start=""):
+        with open(os.path.join(self.bin, "calls")) as f:
+            return [line for line in f.read().splitlines() if line.startswith(start)]
+
+    def until(self, what):
+        for _ in range(400):
+            if what():
+                return
+            time.sleep(0.05)
+        self.fail("it did not happen within 20 seconds")
+
+    def silicon(self):
+        rt = self.inline('id = "si:t"\napps = [dm, ting]\napp silicon-stream:\n    activity = off\n')
+        self.said, self.got = [], []
+        rt.log_fn, rt.feed = self.said.append, self.got.extend
+        self.addCleanup(lambda: [p.kill() for p in rt.children])
+        return rt
+
+    def test_it_signs_in_by_itself_once_the_servers_are_back(self):
+        from silicon import apps
+        now_down = self.device("silicon-accounts", "dm", "ting")
+        rt = self.silicon()
+        rt.signed_in = apps.connect(rt, "stk")
+        self.assertEqual(rt.signed_in, [])
+        self.assertEqual(rt.app_home, os.path.join(rt.state_dir, "home"))          # so no app acts as someone else meanwhile
+        self.until(lambda: len(self.calls("silicon-accounts login --silicon")) >= 3)
+        self.assertEqual(self.calls("dm"), [])                                     # no app is asked before Accounts answers
+        now_down("ting")                                                           # Accounts and DM come back first
+        self.until(lambda: self.got)
+        self.assertEqual((rt.signed_in, self.got[0]["data"]["message"]), (["dm"], "hi"))   # DMs arrive, nobody started it again
+        self.until(lambda: any("apps: dm" in line for line in self.said))          # ting was asked, and is still down
+        now_down()
+        self.until(lambda: rt.signed_in == ["dm", "ting"])
+        time.sleep(0.5)
+        asked = len(self.calls())
+        time.sleep(0.5)
+        self.assertEqual(len(self.calls()), asked)                                 # and then it stops asking
+        self.assertEqual(len(self.calls("dm inbox")), 1)
+        self.assertEqual(self.said, [
+            "[error] could not sign in to Silicon Accounts as si:t: the service answered 502",
+            "[start] what could not sign in is tried again until it can, with pauses of up to 5 minutes",
+            "[warning] could not sign in to ting: the service answered 502",
+            "[start] signed in as si:t; apps: dm", "[start] signed in as si:t; apps: dm, ting"])   # each reason once
+
+    def test_a_wrong_token_is_not_tried_again(self):
+        from silicon import apps
+        self.device("silicon-accounts:wrong")
+        rt = self.silicon()
+        self.assertEqual(apps.connect(rt, "stk"), [])
+        time.sleep(0.5)
+        self.assertEqual(len(self.calls("silicon-accounts login --silicon")), 1)
+        self.assertEqual(self.said, ["[error] could not sign in to Silicon Accounts as si:t: That is not the key. "
+                                     "Correct the token, then start this silicon again."])
+
+    def test_a_command_that_hangs_or_is_missing_is_a_failed_try(self):
+        import subprocess
+        from unittest import mock
+        from silicon import apps
+        self.assertFalse(apps._run(["/nonexistent/silicon-accounts"], "/tmp")[0])
+        with mock.patch.object(apps.subprocess, "run", side_effect=subprocess.TimeoutExpired("x", 60)):
+            ok, data, _ = apps._run(["x"], "/tmp")
+        self.assertEqual((ok, apps._why(data)), (False, "no answer within 60 seconds"))
+        self.assertEqual(apps._why({"error": "plain words"}), "plain words")
+
+    def test_the_pauses_grow_to_five_minutes_and_differ(self):
+        import itertools
+        from silicon import apps
+        first, second = ([*itertools.islice(apps.pauses(), 40)] for _ in range(2))
+        self.assertEqual(first[:5], sorted(first[:5]))
+        self.assertLessEqual(first[0], 5)
+        self.assertTrue(all(225 <= p <= 300 for p in first[6:]), first)
+        self.assertGreater(len({round(p) for p in first[6:] + second[6:]}), 15)    # not all at the same second
 
 
 class Boilerplate(Case):
