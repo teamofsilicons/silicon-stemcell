@@ -119,6 +119,16 @@ fn invoke(home: &Path, packages: &Path, binary: &Path, args: &[&str]) -> Result<
     invoke_limited(home, packages, binary, args, crate::process::Limit::Install)
 }
 
+/// What Silicon Apps answers about its own apps in `home`, which no Silicon has to own.
+pub(crate) fn answer(
+    home: &Path,
+    binary: &Path,
+    args: &[&str],
+    limit: crate::process::Limit,
+) -> Result<Value> {
+    invoke_limited(home, &package_home(home)?, binary, args, limit)
+}
+
 fn invoke_limited(
     home: &Path,
     packages: &Path,

@@ -1,0 +1,88 @@
+name: Test installs and updates
+
+# Installs released versions, updates them to this checkout and restarts them, on machines
+# that are thrown away. scripts/test-installs.py has the cases. Started by hand, because it
+# takes 27 machines: run it before a release, and when installing or updating changes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APPS_TELEMETRY: '0'
+  ACCOUNTS_TELEMETRY: 'off'
+  DO_NOT_TRACK: '1'
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            apps_target: linux-x86_64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            apps_target: macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: 1.98.1
+      SILICON_APPS_NO_DAEMON: '1'
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install 1.98.1 --profile minimal
+      - name: Take Omni and Caddy from the last release
+        run: |
+          mkdir "$RUNNER_TEMP/released" packages
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/silicon-$TARGET.tar.gz" | tar -xz -C "$RUNNER_TEMP/released"
+      - name: Build this checkout and package it
+        env:
+          APPS_TARGET: ${{ matrix.apps_target }}
+        run: |
+          SILICON_PREFIX="$RUNNER_TEMP/bundle" SILICON_SOURCE_DIR="$PWD" SILICON_DEPENDENCY_BIN_DIR="$RUNNER_TEMP/released/bin" sh install.sh
+          release="$RUNNER_TEMP/bundle/lib/silicon/current"
+          tar -czf "packages/silicon-$TARGET.tar.gz" -C "$release" bin VERSION installer.sh LICENSE LICENSES
+          python3 scripts/package-apps.py "$release" "$APPS_TARGET" "packages/silicon-apps-$TARGET.tar.gz" --apps "$RUNNER_TEMP/bundle/bin/silicon-apps"
+          cd packages && shasum -a 256 ./*.tar.gz | sed 's| \./| |' > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.target }}
+          path: packages/*
+          if-no-files-found: error
+          retention-days: 3
+
+  test:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04]
+        # 7.0.9 was never published; 7.0.8 has the same update code.
+        case: [update-6.1.0, update-7.0.0, update-7.0.6, update-7.0.8, update-8.0.0, update-8.0.4, update-8.0.7, update-8.0.8, reinstall, strict-installer, restart, dot-silicon]
+        include:
+          - runner: ubuntu-24.04
+            case: provision
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ startsWith(matrix.runner, 'macos') && 'aarch64-apple-darwin' || 'x86_64-unknown-linux-gnu' }}
+          path: packages
+      - name: ${{ matrix.case }}
+        env:
+          CASE: ${{ matrix.case }}
+        run: python3 scripts/test-installs.py "$CASE" packages

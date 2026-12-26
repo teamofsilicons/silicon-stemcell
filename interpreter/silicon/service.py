@@ -9,8 +9,8 @@ import fcntl, getpass, hashlib, os, plistlib, re, shutil, signal, subprocess, sy
 MAC = sys.platform == "darwin"
 
 LABEL, UNIT = "com.teamofsilicons.silicon", "silicon"       # src/service.rs uses these for the silicon.yaml interpreter
-# What a supervisor does not pass on and the run reads: where things are. Never a token.
-CARRIED = ("PATH", "OMNI_HOME", "SILICON_HOME", "SILICON_REGISTRY")
+# What a supervisor does not pass on and the run reads: where things are, and whether updates are off. Never a token.
+CARRIED = ("PATH", "OMNI_HOME", "SILICON_HOME", "SILICON_REGISTRY", "SILICON_APPS_NO_DAEMON")
 
 
 def name_for(file):
@@ -27,6 +27,26 @@ def silicon_command():
     except OSError:                                         # never another install's silicon from PATH: it may be older
         beside = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "silicon")
         return beside if os.path.isfile(beside) else None
+
+
+def keep_updater(log, wait=30):
+    """Silicon Apps's updater installs every new version, and nothing brings it back after the computer restarts, so
+    every start of a silicon does. keep_updater in src/update.rs does the work, for silicon.yaml too. Told once, when
+    the second try fails as well: right after login the network can be missing, or another silicon is on it already."""
+    exe = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "silicon")
+    if not os.path.isfile(exe):                             # run from source: nothing updates it
+        return
+    failed = 0
+    while True:
+        done = subprocess.run([exe, "service", "updater"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        failed += done.returncode != 0
+        if not done.returncode or failed == 2:
+            for line in done.stderr.splitlines():
+                log(line, kind="warning" if done.returncode else "start")
+        if not done.returncode:
+            return
+        time.sleep(wait)
+        wait = min(wait * 2, 3600)
 
 
 def render_plist(name, argv, cwd, env, log):

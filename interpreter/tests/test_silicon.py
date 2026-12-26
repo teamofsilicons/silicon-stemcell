@@ -1018,6 +1018,27 @@ class Service(unittest.TestCase):
         self.assertEqual(seen, [("status", os.path.abspath("desk.silicon"))])
 
 
+class Updater(unittest.TestCase):
+    def test_every_start_asks_for_the_updater_until_it_runs_and_says_a_failure_once(self):
+        from silicon import service as svc
+        with tempfile.TemporaryDirectory() as d:
+            said, program, real = [], os.path.join(d, "silicon-interpreter"), sys.argv
+            log = lambda line, kind: said.append((kind, line))
+            sys.argv = [program]
+            try:
+                svc.keep_updater(log, wait=0)                               # from source: no silicon beside it
+                with open(os.path.join(d, "silicon"), "w") as f:            # no network for the first three tries
+                    f.write(f"#!/bin/sh\necho \"$*\" >> {d}/calls\n[ $(wc -l < {d}/calls) -gt 3 ] || {{ echo offline >&2; exit 1; }}\n"
+                            "echo 'pointed silicon-apps at the package' >&2\n")
+                os.chmod(os.path.join(d, "silicon"), 0o755)
+                svc.keep_updater(log, wait=0)
+            finally:
+                sys.argv = real
+            with open(os.path.join(d, "calls")) as f:
+                self.assertEqual(f.read(), "service updater\n" * 4)
+            self.assertEqual(said, [("warning", "offline"), ("start", "pointed silicon-apps at the package")])
+
+
 class OneCopy(Case):
     """Only one copy of a silicon runs, and a copy started by hand hands over to its service."""
     SOURCE = """

@@ -1,5 +1,6 @@
 use anyhow::Context;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
 fn main() {
     if let Err(error) = run() {
@@ -34,13 +35,7 @@ fn for_dot_silicon(args: &[String]) -> bool {
 
 fn dot_silicon(args: Vec<String>) -> anyhow::Result<()> {
     use std::os::unix::process::CommandExt;
-    let silicon = std::env::current_exe().context("find the silicon executable")?;
-    // One link at most (the command link), so the path keeps naming the current release after an update.
-    let silicon = match std::fs::read_link(&silicon) {
-        Ok(target) => silicon.with_file_name(target),
-        Err(_) => silicon,
-    };
-    let program = silicon.with_file_name("silicon-interpreter");
+    let program = beside(&std::env::current_exe().context("find the silicon executable")?);
     let failure = std::process::Command::new("python3")
         .arg(&program)
         .args(args)
@@ -53,9 +48,23 @@ fn dot_silicon(args: Vec<String>) -> anyhow::Result<()> {
     })
 }
 
+/// The `silicon-interpreter` next to `silicon`. Only as many command links are followed as it
+/// takes to find it, so the path keeps naming the current release after an update: one in a
+/// bundle, two once `silicon update` has linked the bundle's command to the Apps package's.
+fn beside(silicon: &Path) -> PathBuf {
+    let mut silicon = silicon.to_path_buf();
+    loop {
+        let program = silicon.with_file_name("silicon-interpreter");
+        match std::fs::read_link(&silicon) {
+            Ok(target) if !program.is_file() => silicon = silicon.with_file_name(target),
+            _ => return program,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::for_dot_silicon;
+    use super::*;
 
     fn args(line: &str) -> Vec<String> {
         line.split(' ').map(String::from).collect()
@@ -71,5 +80,36 @@ mod tests {
         assert!(!for_dot_silicon(&args("connect silicon.yaml")));
         assert!(!for_dot_silicon(&args("ls")));
         assert!(!for_dot_silicon(&[]));
+    }
+
+    #[test]
+    fn the_interpreter_is_found_through_the_links_of_a_bundle_and_of_a_moved_one() {
+        use std::{fs, os::unix::fs::symlink};
+        let root = std::env::temp_dir().join(format!("silicon-beside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for package in ["bundle/lib/current/bin", "apps/installed/silicon/bin"] {
+            fs::create_dir_all(root.join(package)).unwrap();
+            fs::write(root.join(package).join("silicon"), "").unwrap();
+            fs::write(root.join(package).join("silicon-interpreter"), "").unwrap();
+        }
+        fs::create_dir_all(root.join("bundle/bin")).unwrap();
+        fs::create_dir_all(root.join("apps/bin")).unwrap();
+        let command = root.join("bundle/bin/silicon");
+
+        symlink("../lib/current/bin/silicon", &command).unwrap();
+        assert_eq!(
+            beside(&command),
+            root.join("bundle/bin/../lib/current/bin/silicon-interpreter")
+        );
+
+        let package = root.join("apps/installed/silicon/bin/silicon");
+        symlink(&package, root.join("apps/bin/silicon")).unwrap();
+        fs::remove_file(&command).unwrap();
+        symlink(root.join("apps/bin/silicon"), &command).unwrap();
+        assert_eq!(
+            beside(&command),
+            package.with_file_name("silicon-interpreter")
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

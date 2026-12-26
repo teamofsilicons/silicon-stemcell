@@ -314,6 +314,8 @@ def run(rt, a, stamp):
         f.write(f"#!/bin/sh\nPYTHONPATH='{root}' exec '{sys.executable}' -m silicon tell http://127.0.0.1:{port} \"$@\"\n")
     os.chmod(tell, os.stat(tell).st_mode | stat.S_IXUSR)
     rt.tell_cmd = tell
+    if not a.fake:
+        threading.Thread(target=svc.keep_updater, args=(rt.log,), daemon=True).start()   # never delays the start
     rt.start()
     print(summary(rt, port), flush=True)
     if a.tings:

@@ -25,6 +25,8 @@ Each running `.silicon` file is one process. It is separate from the [silicon.ya
 4. The main loop in `runtime.py` takes one event at a time, from DM, a timer, a finished turn or a local request, and runs the handlers that match.
 5. [omni.py](silicon/omni.py) sends messages to the models through the Omni daemon's socket.
 
+At every start it also runs `silicon service updater` in the background, which makes sure that the updater of Silicon Apps runs. The code for that is in [update.rs](../src/update.rs).
+
 [\_\_main\_\_.py](silicon/__main__.py) has the commands. [service.py](silicon/service.py) sets up launchd on macOS or systemd on Linux. [values.py](silicon/values.py) has the kinds of values a file can use, and `__init__.py` is what a Python function gets from `from silicon import send, state, log`.
 
 ## Run and test
@@ -51,6 +53,7 @@ A file's settings are described on [docs.teamofsilicons.com](https://docs.teamof
 | `SILICON_REGISTRY` | a folder with shared definitions, `.registry` beside the file by default |
 | `OMNI_HOME` | Omni's folder, `~/.omni` by default |
 | `SILICON_HOME` | where to look for `.apps/bin`, your home folder by default |
+| `SILICON_APPS_NO_DAEMON=1` | do not start the updater of Silicon Apps |
 
 It reaches Accounts and the apps only through their own commands. The one address in the code is the Silicon Stream link in `apps.py` that it prints for people. It listens on `127.0.0.1` on a free port: `POST /tell` is for one ISI writing to another, and any other `POST` is taken as Ting events.
 
