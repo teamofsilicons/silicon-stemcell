@@ -126,6 +126,9 @@ if [ "$system" = Linux ] && [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "$
         rm -rf "$bootstrap"
         trap - 0 HUP INT TERM
     fi
+    # One found elsewhere, such as an old bundle's, is not updated with the apps in this home.
+    [ -x "$apps_home/.apps/bin/silicon-apps" ] ||
+        in_turn "$apps" --home "$apps_home" install silicon-apps --yes || fail 'could not install Silicon Apps'
     reference=silicon
     if [ -n "${SILICON_VERSION:-}" ]; then reference="silicon@${version#v}"; fi
     in_turn "$apps" --home "$apps_home" install "$reference" --yes || fail 'could not install Silicon through Silicon Apps'
@@ -515,6 +518,7 @@ if [ -n "$source_dir" ]; then
         fi
     done
     if ! copy_dependency caddy; then
+        # A new Caddy means one more PowerShell run for people on Windows, and has to wait until the updater of Silicon Apps waits after a failed update: it now downloads the package again every minute.
         caddy_asset="caddy_2.11.4_${caddy_platform}.tar.gz"
         caddy_url=https://github.com/caddyserver/caddy/releases/download/v2.11.4
         download "$caddy_url/$caddy_asset" "$stage/caddy.tar.gz" 'could not download required Caddy 2.11.4'
