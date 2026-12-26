@@ -63,14 +63,15 @@ impl std::error::Error for EndedAgain {}
 /// Counts one more sign-in after an ended session, or says how long it has to wait first.
 fn sign_in_again(failure: Failure, now: i64) -> std::result::Result<(), EndedAgain> {
     let mut again = AGAIN.lock().recover();
+    // Old ones no longer count, nor do those from before the clock was set back.
+    again.retain(|_, (_, last)| (0..2 * LONGEST_PAUSE_SECONDS).contains(&(now - *last)));
     let (count, last) = again.get(&failure).copied().unwrap_or((0, now));
     let pause = match count {
         0 => 0,
         // 60 * 2^6 is already more than an hour.
         n => (60 << (n - 1).min(6)).min(LONGEST_PAUSE_SECONDS),
     };
-    // A clock that was set back does not make the wait longer.
-    let left = pause - (now - last).max(0);
+    let left = pause - (now - last);
     if left > 0 {
         return Err(EndedAgain(left));
     }
@@ -2330,6 +2331,11 @@ esac
         end()?;
         start_of_a_session()?;
         assert_eq!(mints(home), before + 1);
+        // A clock that ran a day ahead and is right again does not hold the app back for a day.
+        pass(-86_400);
+        end()?;
+        start_of_a_session()?;
+        assert_eq!(mints(home), before + 2);
         Ok(())
     }
 
