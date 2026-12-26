@@ -20,6 +20,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: installs-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   APPS_TELEMETRY: '0'
   ACCOUNTS_TELEMETRY: 'off'

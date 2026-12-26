@@ -109,7 +109,7 @@ Ting receives an empty HTTP 204 after the complete batch is durably saved, befor
 
 ### Windows installation and project files
 
-Existing Windows installations should rerun this release's PowerShell installer to add the native `ting.exe` entry point. `silicon update` updates the WSL2 runtime but does not add Windows launcher files.
+Existing Windows installations update by running this release's PowerShell installer again. Installations from before `ting.exe` also get that entry point this way.
 
 In PowerShell:
 
@@ -131,7 +131,7 @@ silicon web
 
 Windows data remains accessible: `C:\Users\You\Documents` is `/mnt/c/Users/You/Documents`, and `D:\Projects` is `/mnt/d/Projects`. Reads and writes affect the actual Windows files and respect Windows permissions. Put explicit paths to that data in your scripts as needed. Portable Bash and installed CLI commands can use the same YAML on all platforms; macOS-specific tools and options still need alternatives inside the scripts.
 
-The Linux runtime can update through Silicon Apps; rerun the Windows installer to update the Windows launchers and browser bridge. If a later update replaces Caddy and needs to renew its port-80 capability, rerun the Windows installer; it performs that provisioning inside the dedicated distribution.
+Rerun the Windows installer to update everything: the Linux runtime, the Windows launchers and the browser bridge. See [Updates](#updates).
 
 Windows ARM64 remains a preview pending a complete run on physical ARM64 Windows hardware. This migration checks native launcher builds and script syntax; neither Windows x64 nor ARM64 WSL runtime behavior has been reverified.
 
@@ -1065,11 +1065,13 @@ Expressions that CLI commands such as `silicon compile` evaluate in your termina
 
 Silicon Apps installs updates. Its updater runs in the background, looks for new versions every minute, and replaces the installed package. The running interpreter notices that its program changed and restarts when no work is running.
 
-**Run `silicon update` once on a standalone bundle.** That is what the macOS and Windows installers and a custom `SILICON_PREFIX` give you, and Silicon Apps does not know about it. `silicon update` installs the newest version as a Silicon Apps package in `~/.apps` and points the bundle's commands at it: `silicon`, `si`, `silicon-apps`, `omnid`, `silicon-omni`, `omni`, `so` and `caddy`. Links the installer did not create are left alone. From then on updates are automatic. Later, `silicon update` just installs the newest version at once. Running the installer again also works: it updates the package and never goes back to the bundle.
+**Run `silicon update` once on a standalone bundle.** That is what the macOS installer and a custom `SILICON_PREFIX` give you, and Silicon Apps does not know about it. `silicon update` installs the newest version as a Silicon Apps package in `~/.apps` and points the bundle's commands at it: `silicon`, `si`, `silicon-apps`, `omnid`, `silicon-omni`, `omni`, `so` and `caddy`. Links the installer did not create are left alone. From then on updates are automatic. Later, `silicon update` just installs the newest version at once. Running the installer again also works: it updates the package and never goes back to the bundle.
 
 **The updater runs whenever Silicon runs.** A restart of the computer stops it, so every start of the interpreter, and of a `.silicon` file, starts it again if needed. That happens in the background and never delays the start. It also puts Silicon Apps on its own list of installed apps, so that Silicon Apps is updated too. If it fails twice, for example without internet, one line in the log says why, and Silicon keeps trying.
 
-**Turning updates off.** `silicon-apps daemon stop` or `silicon-apps daemon remove` turns the updater off, and Silicon then leaves it off; `silicon-apps daemon start` turns it on again. Installing an app, which includes `silicon update`, also turns it on. With `SILICON_APPS_NO_DAEMON=1` in its environment, Silicon never starts the updater. Silicon does not add the updater to your login items: `silicon-apps daemon install` does that, for one home per computer user.
+**Turning updates off.** `silicon-apps daemon stop` or `silicon-apps daemon remove` turns the updater off, and Silicon then leaves it off; `silicon-apps daemon start` turns it on again. Installing an app with `silicon-apps` also turns it on; `silicon update` does not. With `SILICON_APPS_NO_DAEMON=1` in its environment, Silicon never starts the updater. Silicon does not add the updater to your login items: `silicon-apps daemon install` does that, for one home per computer user.
+
+**On Windows,** run the newest `install.ps1` again for each new version. `silicon update` cannot move Silicon to the Silicon Apps package there, because Caddy needs a permission for port 80 that only the installer can give; it stops with that message and changes nothing. If you moved it anyway, after opening port 80 yourself, `install.ps1` keeps it as a package and updates it.
 
 **From 6.1.0 or older,** `silicon update` installs a bundle without Silicon Apps, which cannot update itself again. Run the installer of the newest version once, then `silicon update` once.
 
@@ -1117,7 +1119,7 @@ Start with the complete error. It already contains the failing command's exit st
 | `silicon stop` did not stop it | `silicon stop --force` ends an orderly stop that is stuck. To keep it from starting at the next login or boot, run `silicon service uninstall`. |
 | A tool failed with `silicon: stopped after …` | It reached its [time limit](#time-limits). Fix what hangs, or raise the limit with the matching `SILICON_*_TIMEOUT_SECS`. |
 | Another server answers port 80 | Routing stays down until that server stops; the error quotes what answered. |
-| Silicon is not updated automatically | Run `silicon update` once; a standalone bundle needs it. Then look for `automatic updates may not` in the log, and check the updater with `silicon-apps daemon status`. |
+| Silicon is not updated automatically | Run `silicon update` once; a standalone bundle needs it. On Windows, run the newest `install.ps1`. Then look for `automatic updates may not` in the log, and check the updater with `silicon-apps daemon status`. |
 | `silicon update` says Silicon Apps is missing | The bundle came from 6.1.0 or older. Run the installer of the newest version, then `silicon update`. |
 | Automatic update did not restart yet | Inspect update logs and active work. Restart waits until the interpreter can safely stop admitting work, and a failed check of the new release keeps the current one. |
 | Automatic update needs Linux privileges | The installer exited 77. Run `silicon update` in a terminal as a user who can use `sudo` so a changed Caddy binary can receive port 80 capability (on Windows, rerun the Windows installer). |

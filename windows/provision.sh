@@ -33,6 +33,28 @@ run() {
     printf 'Silicon WSL provisioning: %s\n`%s` failed: exit status: %s (its output is above)\n' "$purpose" "$(command_line "$@")" "$status" >&2
     exit "$status"
 }
+# As in install.sh: run an install by Silicon Apps, its words live on the terminal. It does one at a time, and
+# its updater may be busy with these same apps, so wait up to five minutes for that.
+in_turn() {
+    turn_errors=$(mktemp) || return 1
+    turns=0
+    while :; do
+        turn_status=0
+        "$@" 2>"$turn_errors" || turn_status=$?
+        cat "$turn_errors" >&2
+        { [ "$turn_status" -ne 0 ] && grep -q 'holds the install lock' "$turn_errors"; } || break
+        turns=$((turns + 1))
+        if [ "$turns" = 60 ]; then
+            printf 'Silicon WSL provisioning: %s\n' 'Silicon Apps is still busy with another install. Run this installer again when it is done' >&2
+            break
+        fi
+        [ "$turns" -gt 1 ] || printf 'Silicon WSL provisioning: %s\n' 'waiting for the other install to finish' >&2
+        sleep 5
+    done
+    rm -f "$turn_errors"
+    return "$turn_status"
+}
+
 case "$version" in v[0-9]*.[0-9]*.[0-9]*) ;; *) fail "invalid Silicon version '$version'" ;; esac
 case "$version" in *[!a-zA-Z0-9._-]*) fail "Silicon version '$version' may use only letters, digits, '.', '_' and '-'" ;; esac
 case "$service" in task|none) ;; *) fail "invalid service mode '$service'; expected task or none" ;; esac
@@ -249,11 +271,29 @@ curl_limits='--connect-timeout 30 --speed-limit 1024 --speed-time 120 --max-time
 run 'could not download the Silicon Apps installer' curl --proto '=https' --tlsv1.2 -fsSL $curl_limits https://apps.teamofsilicons.com/install.sh -o "$bootstrap/install-apps.sh"
 chmod 755 "$bootstrap"
 chmod 644 "$bootstrap/install-apps.sh"
-run 'could not install Silicon Apps in WSL' runuser -u silicon -- env HOME=/home/silicon sh "$bootstrap/install-apps.sh" --home /home/silicon --no-path --no-startup
+in_turn runuser -u silicon -- env HOME=/home/silicon sh "$bootstrap/install-apps.sh" --home /home/silicon --no-path --no-startup || fail 'could not install Silicon Apps in WSL (its error is above)'
 rm -rf "$bootstrap"
 trap - EXIT HUP INT TERM
+# Update the package as the silicon user. Its install script gives a new Caddy port 80 with
+# sudo, which that user cannot use, and skips this while the port is open to every user. All
+# WSL systems on this computer share that setting, so it is open for this one install only.
+ports=/proc/sys/net/ipv4/ip_unprivileged_port_start
+update_package() {
+    port_start=$(cat "$ports")
+    trap 'printf "%s\n" "$port_start" > "$ports"' EXIT HUP INT TERM
+    [ "$port_start" -le 80 ] || echo 80 > "$ports"
+    package_status=0
+    runuser -u silicon -- env HOME=/home/silicon /home/silicon/.apps/bin/silicon-apps --home /home/silicon install silicon --yes || package_status=$?
+    printf '%s\n' "$port_start" > "$ports"
+    trap - EXIT HUP INT TERM
+    return "$package_status"
+}
 if [ "$packaged" = true ]; then
-    run 'could not update Silicon through Silicon Apps' runuser -u silicon -- env HOME=/home/silicon /home/silicon/.apps/bin/silicon-apps --home /home/silicon install silicon --yes
+    in_turn update_package || fail 'could not update Silicon through Silicon Apps (its error is above)'
+    caddy=$(package_target caddy)
+    [ -f "$caddy" ] && [ "$(readlink -f "$caddy")" = "$caddy" ] || fail "$caddy is missing or a link, so it got no permission for port 80"
+    run 'could not grant Caddy port 80 permission' /usr/sbin/setcap cap_net_bind_service=ep "$caddy"
+    /usr/sbin/getcap "$caddy" | grep -q ' cap_net_bind_service=ep$' || fail "$caddy did not keep its permission for port 80"
     for binary in silicon si omnid silicon-omni omni so caddy; do
         target=$(package_target "$binary")
         [ ! -x "$target" ] || ln -sfn "$target" "$prefix/bin/$binary"

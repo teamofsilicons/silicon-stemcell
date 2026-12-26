@@ -5,6 +5,8 @@ It downloads real releases, starts background programs and kills them, so it run
 machines (.github/workflows/installs.yml). PACKAGES holds what that workflow builds from this checkout: the
 bundle and the catalog package. Each case works in a new home folder and adds what it saw to the job's summary.
 """
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -19,6 +21,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 MAC = sys.platform == 'darwin'
 SOURCE = Path(__file__).resolve().parent.parent
@@ -106,14 +109,16 @@ def catalog_version():
 class Computer:
     """A home folder with Silicon in it, as far as Silicon can tell a computer of its own."""
 
-    def __init__(self, name):
+    def __init__(self, name, home=None):
         self.name = name
         # Short, because the path of a socket has to fit in about 100 characters.
         self.root = Path(tempfile.mkdtemp(prefix='si-', dir='/tmp')).resolve()
-        self.home, self.shims = self.root / 'home', self.root / 'shims'
+        self.home, self.shims = home or self.root / 'home', self.root / 'shims'
+        # What the command line of everything that runs on this computer contains.
+        self.mine = [str(self.root)] if not home else [f'{home}/.apps/', f'{home}/.local/share/silicon/']
         self.prefix = self.home / '.local/share/silicon'
         self.log = self.home / 'serve.log'
-        self.home.mkdir()
+        self.home.mkdir(exist_ok=True)
         self.shims.mkdir()
         script(self.shims / 'curl', CURL.format(
             releases=RELEASES, new=NEW, packages=PACKAGES, apps_installer=APPS_INSTALLER, shims=self.shims))
@@ -126,10 +131,16 @@ class Computer:
 
     def run(self, *command, **env):
         print('$ ' + ' '.join([f'{k}={v}' for k, v in env.items()] + [str(c) for c in command]), flush=True)
-        done = subprocess.run([str(c) for c in command], env={**self.env, **env}, cwd=self.home,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        print(done.stdout.rstrip() + f'\n[exit {done.returncode}]', flush=True)
-        return done
+        with open(self.root / 'output', 'w+') as output:        # a pipe would wait for the background programs too
+            try:
+                code = subprocess.run([str(c) for c in command], env={**self.env, **env}, cwd=self.home, timeout=600,
+                                      stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT).returncode
+            except subprocess.TimeoutExpired:
+                code = 'none after 10 minutes'
+            output.seek(0)
+            said = output.read()
+        print(said.rstrip() + f'\n[exit {code}]', flush=True)
+        return SimpleNamespace(returncode=code, stdout=said)
 
     # Installing
 
@@ -164,6 +175,18 @@ class Computer:
         script(self.shims / 'catalog', CATALOG.format(
             program=program, package=package, digest=hashlib.sha256(package.read_bytes()).hexdigest()))
         return self.silicon('update', SILICON_APPS=str(self.shims / 'catalog'))
+
+    @contextlib.contextmanager
+    def busy(self, seconds):
+        """Another install by Silicon Apps, such as its updater's, that takes this long."""
+        locks = self.home / '.apps/locks'
+        locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = open(locks / 'install', 'a')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        timer = threading.Timer(seconds, lock.close)
+        timer.start()
+        yield
+        check(not timer.is_alive(), f'it waited {seconds} s for the other install')
 
     # Looking
 
@@ -232,17 +255,20 @@ class Computer:
     def restart_computer(self):
         """Everything that runs is gone; nothing says goodbye."""
         for _ in range(20):
-            left = [pid for pid, command in processes() if str(self.root) in command]
-            if not left:
+            if not self.kill():
                 print('-- the computer restarted', flush=True)
                 return
-            for pid in left:
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
             time.sleep(0.5)
         check(False, f'nothing of {self.root} runs any more')
+
+    def kill(self):
+        running = [pid for pid, command in processes() if any(path in command for path in self.mine)]
+        for pid in running:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        return running
 
     def updated_from_home(self, step, exit_code=''):
         wait_for(lambda: self.updaters(self.home) and 'silicon-apps' in self.listed(self.home) and self.on_package(), 120,
@@ -369,9 +395,9 @@ def update_from(version):
     update(version, '0.3.4')                                    # as a bundle has it whose updater died long ago
 
 
-def moved(name, apps='0.3.4'):
+def moved(name, apps='0.3.4', home=None):
     """A computer that ran `silicon update` from 7.0.6, which moved only `silicon` and `si`; nothing runs on it."""
-    c = Computer(name)
+    c = Computer(name, home)
     c.old('7.0.6', apps)
     check(c.update_to_new().returncode == 0 and c.version() == NEW, f'moved to {NEW} by 7.0.6')
     c.restart_computer()
@@ -404,7 +430,8 @@ def reinstall():
     wait_for(lambda: c.updaters(c.prefix), 60, 'the updater of the bundle runs after a restart')
     c.record('computer restarted')
     foreign_refused(c, 'silicon', 'in a bundle')
-    done = c.update_to_new()
+    with c.busy(12):
+        done = c.update_to_new()
     check(done.returncode == 0 and c.on_package() and 'silicon-apps' in c.listed(c.home) and bool(c.updaters(c.home)),
           f'silicon update of {NEW} leaves everything on the package at once')
     c.record('silicon update', done.returncode)
@@ -428,7 +455,8 @@ def reinstall():
         c.restart_computer()
         c.record('before')
         foreign_refused(c, 'omni', 'in a moved bundle')
-        done = c.install(NEW)
+        with c.busy(12):
+            done = c.install(NEW)
         check(done.returncode == 0 and c.on_package() and c.version() == current,
               f'it stays the package and is {current}, the version in the catalog')
         check(bool(c.updaters(c.home)), 'its updater runs')
@@ -438,7 +466,8 @@ def reinstall():
     if not MAC:                                                 # without SILICON_PREFIX, Linux gets the package at once
         c = Computer('unmoved 8.0.4 bundle, no SILICON_PREFIX')
         c.old('8.0.4')
-        done = c.run('sh', SOURCE / 'install.sh')
+        with c.busy(12):
+            done = c.run('sh', SOURCE / 'install.sh')
         check(done.returncode == 0 and c.version() == current and c.on_package(), 'every command is the package now')
         c.record(f'installer of {NEW}', done.returncode)
         c.end()
@@ -529,15 +558,20 @@ def dot_silicon():
         c.updated_from_home(step)
         print(c.log.read_text())
         c.restart_computer()
+    c.end()
 
-    # Its own launchd or systemd service, which starts it again when it dies.
-    c.env.pop('SILICON_NO_SERVICE')
+    # Its own launchd or systemd service, which starts it again when it dies. The service managers know only the
+    # real home folder, so this one uses it.
+    c = moved('.silicon file, as a service', home=Path.home())
+    (c.home / 'desk.silicon').write_text(DESK)
     if not MAC:
+        subprocess.run(['sudo', 'loginctl', 'enable-linger', c.env['USER']], check=True)
         c.env['XDG_RUNTIME_DIR'] = f'/run/user/{os.getuid()}'
+        wait_for(lambda: Path(c.env['XDG_RUNTIME_DIR'], 'systemd').exists(), 30, 'systemd runs for this user')
     done = c.silicon('run', 'desk.silicon')
     check('now runs as a service' in done.stdout and done.returncode == 0, 'silicon run hands over to a service')
     c.updated_from_home('silicon run, as a service', done.returncode)
-    c.restart_computer()
+    c.kill()
     wait_for(lambda: c.updaters(c.home), 120, 'the service starts the silicon again, and that starts the updater')
     c.record('killed; its service started it again')
     c.silicon('service', 'uninstall', 'desk.silicon')
@@ -559,6 +593,8 @@ def provision():
     path = f'PATH={c.shims}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
     c.env, workdir = dict(os.environ), c.root
     look = lambda *command: subprocess.run(['sudo', *command], capture_output=True, text=True).stdout.strip()
+    port = lambda: look('cat', '/proc/sys/net/ipv4/ip_unprivileged_port_start')
+    rules = look('ls', '/etc/sudoers.d')
     links = lambda: {name: look('readlink', str(c.prefix / 'bin' / name)) for name in COMMANDS}
 
     def run(*command):
@@ -577,14 +613,30 @@ def provision():
     for step in ('a new system', 'the same again'):
         done = install()
         check(done.returncode == 0 and 'stand-in' in done.stdout and links()['silicon'] == '../lib/silicon/current/bin/silicon', step)
-    done = run('runuser', '-u', 'silicon', '--', 'env', 'HOME=/home/silicon', str(c.prefix / 'bin/silicon'), 'update')
-    check(done.returncode == 0 and links()['silicon'] == '/home/silicon/.apps/bin/silicon', 'silicon update moves it')
+    update = ('runuser', '-u', 'silicon', '--', 'env', 'HOME=/home/silicon', str(c.prefix / 'bin/silicon'), 'update')
+    done = run(*update)
+    check(done.returncode != 0 and 'Caddy needs permission' in done.stdout and links()['silicon'] == '../lib/silicon/current/bin/silicon',
+          'silicon update cannot give Caddy port 80 there, and changes nothing')
+    # No normal Windows computer gets further. This one opened the port to every user first.
+    closed = port()
+    run('sysctl', '-w', 'net.ipv4.ip_unprivileged_port_start=80')
+    done = run(*update)
+    check(done.returncode == 0 and links()['silicon'] == '/home/silicon/.apps/bin/silicon', 'with port 80 open to all, it moves')
+    run('sysctl', '-w', f'net.ipv4.ip_unprivileged_port_start={closed}')        # as it is after the next restart
+    cleaned = lambda: port() == closed and look('ls', '/etc/sudoers.d') == rules
+    run('ln', '-sfn', '/usr/bin/true', '/home/silicon/.apps/bin/si')            # the package refuses to replace that
+    done = install()
+    check(done.returncode != 0 and 'Cannot expose si' in done.stdout and links()['silicon'] == '/home/silicon/.apps/bin/silicon',
+          'a package that does not install is said, and the old one stays')
+    check(cleaned(), 'port 80 is closed again after that, and sudo got no new rule')
+    run('ln', '-sfn', '/home/silicon/.apps/installed/silicon/bin/si', '/home/silicon/.apps/bin/si')
     run('ln', '-sfn', '../lib/silicon/current/bin/omni', str(c.prefix / 'bin/omni'))   # as 7.0.6 left it
     done = install()
     check(done.returncode == 0 and links()['silicon'] == '/home/silicon/.apps/bin/silicon'
           and links()['omni'] == '/home/silicon/.apps/installed/silicon/bin/omni', 'a moved system is accepted and stays moved')
     check(look('getcap', '/home/silicon/.apps/installed/silicon/bin/caddy').endswith('cap_net_bind_service=ep'),
           'its Caddy may use port 80')
+    check(cleaned(), 'port 80 is closed again, and sudo got no new rule')
     run('ln', '-sfn', '/usr/bin/true', str(c.prefix / 'bin/omni'))
     done = install()
     check(done.returncode != 0 and 'unmanaged executable at' in done.stdout and links()['omni'] == '/usr/bin/true',

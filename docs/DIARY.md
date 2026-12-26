@@ -9,10 +9,13 @@ Silicon Apps's updater (`silicon-apps daemon run`) installs new versions of Sili
 - **Silicon Apps updates itself.** Its updater replaces only what is on the home's list of installed apps, and `silicon-apps` was often not on it. When it is missing, `silicon-apps install silicon-apps` adds it, before the updater starts, so the updater runs as the new program.
 - **Failures.** Offline, the updater still starts from the program at hand. The rest is tried again after 30 seconds, doubling to an hour. The second failure writes one line to the log; the first is often only a network that is not up yet right after login.
 - **After `silicon update`.** `<prefix>/bin/silicon-apps` kept pointing at the old bundle's copy, which nothing updated. It now moves to `~/.apps/bin` with the other commands, and a start repairs a bundle that moved earlier.
-- **Installers.** `install.sh` and `windows/provision.sh` accept a bundle that `silicon update` moved, and update the package instead of the bundle. A link that neither made is still refused. They no longer pass `--server` to Silicon Apps, which knows its own address.
+- **Installers.** `install.sh` and `windows/provision.sh` accept a bundle that `silicon update` moved, and update the package instead of the bundle. A link that neither made is still refused. Silicon Apps does one install at a time, so they wait when its updater is busy. They no longer pass `--server` to Silicon Apps, which knows its own address.
 - **.silicon files on a moved bundle.** `<prefix>/bin/silicon` is then a link to a link, and the interpreter was looked for after only the first one. On macOS this meant that no `.silicon` file started through that command. All links are followed now.
 
-Not solved: on Linux, an updater that a service started belongs to that service, so stopping the service stops it until the next start.
+Not solved:
+
+- On Linux, an updater that a service started belongs to that service, so stopping the service stops it until the next start.
+- On Windows, `silicon update` cannot move a bundle to the package. Silicon Apps installs as the user `silicon`, and giving Caddy port 80 takes `sudo` with a password there. `install.ps1` stays the way to update.
 
 `scripts/test-installs.py` tests this on GitHub's machines with real releases: updates from 6.1.0 to 8.0.8, the installers run again, and restarts with and without a network.
 

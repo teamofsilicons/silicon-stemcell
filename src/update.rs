@@ -9,7 +9,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(crate) fn version(tag: &str) -> Option<[u64; 3]> {
     let parts: Vec<_> = tag.strip_prefix('v').unwrap_or(tag).split('.').collect();
@@ -180,6 +180,41 @@ fn repair_moved_to(package: &Path) -> Result<Vec<String>> {
     Ok(repaired)
 }
 
+/// How long to wait for another install, and how often to ask whether it is done.
+const INSTALL_TURN: Duration = Duration::from_secs(300);
+const TURN: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 5000 });
+
+fn another_installs(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("holds the install lock")
+}
+
+/// Silicon Apps does one install at a time, and its updater may be at one, perhaps this very
+/// update. Wait up to `limit` for it, then do this one.
+fn in_turn<T>(
+    limit: Duration,
+    waiting: impl FnOnce(),
+    install: impl Fn() -> Result<T>,
+) -> Result<T> {
+    let deadline = Instant::now() + limit;
+    let mut waiting = Some(waiting);
+    loop {
+        match install() {
+            Err(error) if another_installs(&error) => {
+                if Instant::now() >= deadline {
+                    return Err(error.context(
+                        "Silicon Apps is still busy with another install. Run this again when it is done",
+                    ));
+                }
+                if let Some(tell) = waiting.take() {
+                    tell();
+                }
+                std::thread::sleep(TURN);
+            }
+            done => return done,
+        }
+    }
+}
+
 pub fn install_latest() -> Result<Option<PathBuf>> {
     let prefix = managed_prefix()?;
     let packaged = prefix.join("apps.yaml").is_file();
@@ -215,13 +250,26 @@ pub fn install_latest() -> Result<Option<PathBuf>> {
     let home_text = home.to_str().context("Silicon Apps home must be UTF-8")?;
     let args = [&["--home", home_text][..], action].concat();
     let shown = crate::failure::argv(&apps, &args);
-    let output = crate::process::output(
-        crate::command(&apps, &home).args(&args),
-        crate::process::Limit::Install,
-    )?;
-    if !output.status.success() {
-        let error = crate::failure::command(&home, &shown, &output, &[]);
-        return if packaged {
+    let installed = in_turn(
+        INSTALL_TURN,
+        || crate::stderr_line("Silicon Apps is busy with another install; waiting for it"),
+        || {
+            let output = crate::process::output(
+                // The updater starts below. Started here, it could be installing other apps by
+                // the time Silicon Apps itself is added.
+                crate::command(&apps, &home)
+                    .args(&args)
+                    .env("SILICON_APPS_NO_DAEMON", "1"),
+                crate::process::Limit::Install,
+            )?;
+            if output.status.success() {
+                return Ok(());
+            }
+            Err(crate::failure::command(&home, &shown, &output, &[]))
+        },
+    );
+    if let Err(error) = installed {
+        return if packaged || another_installs(&error) {
             Err(error)
         } else {
             Err(error.context(format!(
@@ -299,9 +347,15 @@ fn keep_updater_in(home: &Path, silicon_apps: &Path, no_daemon: Option<&str>) ->
     let added = if listed {
         Ok(())
     } else {
-        run(
-            &["install", "--yes", "--", "silicon-apps"],
-            crate::process::Limit::Install,
+        in_turn(
+            INSTALL_TURN,
+            || {},
+            || {
+                run(
+                    &["install", "--yes", "--", "silicon-apps"],
+                    crate::process::Limit::Install,
+                )
+            },
         )
         .map(drop)
     };
@@ -584,6 +638,7 @@ case "$4" in
     installed) cat "$2/.apps/list" ;;
     install)
         if [ -e '{root}/offline' ]; then printf 'no network\nat all\n' >&2; exit 1; fi
+        if [ -e '{root}/busy' ]; then rm '{root}/busy'; echo 'another Apps process holds the install lock; wait for it to finish' >&2; exit 1; fi
         mkdir -p "$2/.apps/installed/silicon-apps/bin"
         cp "$0" "$2/.apps/installed/silicon-apps/bin/silicon-apps"
         ln -s "$2/.apps/installed/silicon-apps/bin/silicon-apps" "$2/.apps/bin/silicon-apps"
@@ -681,6 +736,40 @@ esac
         );
         assert!(error.contains("no network at all"), "{error}");
         assert_eq!(error.lines().count(), 1, "{error}");
+    }
+
+    #[test]
+    fn an_install_waits_for_another_one_but_not_forever() {
+        let moved = Moved::new();
+        fs::write(moved.root.join("busy"), "").unwrap();
+        moved
+            .start(&moved.prefix.join("bin/silicon"), None)
+            .unwrap();
+        assert_eq!(
+            moved.calls(),
+            [
+                "home installed",
+                "home install --yes",
+                "home install --yes",
+                "home daemon start"
+            ]
+        );
+
+        let tries = std::cell::Cell::new(0);
+        let busy = || -> Result<()> {
+            tries.set(tries.get() + 1);
+            bail!("another Apps process holds the install lock; wait for it to finish")
+        };
+        let error = in_turn(TURN * 3, || {}, busy).unwrap_err();
+        assert!(tries.get() > 1);
+        assert!(error.to_string().contains("Run this again"), "{error}");
+
+        let failed = in_turn(
+            INSTALL_TURN,
+            || panic!("nothing to wait for"),
+            || -> Result<()> { bail!("no network") },
+        );
+        assert_eq!(failed.unwrap_err().to_string(), "no network");
     }
 
     #[test]

@@ -80,6 +80,28 @@ link_package() {
     done
 }
 
+# Run an install by Silicon Apps, its words live on the terminal. It does one at a time, and
+# its updater may be busy with these same apps, so wait up to five minutes for that.
+in_turn() {
+    turn_errors=$(mktemp) || return 1
+    turns=0
+    while :; do
+        turn_status=0
+        "$@" 2>"$turn_errors" || turn_status=$?
+        cat "$turn_errors" >&2
+        { [ "$turn_status" -ne 0 ] && grep -q 'holds the install lock' "$turn_errors"; } || break
+        turns=$((turns + 1))
+        if [ "$turns" = 60 ]; then
+            say 'Silicon Apps is still busy with another install. Run this installer again when it is done'
+            break
+        fi
+        [ "$turns" -gt 1 ] || say 'waiting for the other install to finish'
+        sleep 5
+    done
+    rm -f "$turn_errors"
+    return "$turn_status"
+}
+
 # Linux store releases receive their updates from Silicon Apps. Source builds and
 # custom prefixes retain the standalone bundle path below.
 if [ "$system" = Linux ] && [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "${SILICON_PREFIX+x}" ]; then
@@ -99,14 +121,14 @@ if [ "$system" = Linux ] && [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "$
         curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
             --connect-timeout 30 --max-time 120 https://apps.teamofsilicons.com/install.sh \
             -o "$bootstrap/install-apps.sh" || fail 'could not download Silicon Apps installer'
-        sh "$bootstrap/install-apps.sh" --home "$apps_home" || fail 'could not install Silicon Apps'
+        in_turn sh "$bootstrap/install-apps.sh" --home "$apps_home" || fail 'could not install Silicon Apps'
         apps="$apps_home/.apps/bin/silicon-apps"
         rm -rf "$bootstrap"
         trap - 0 HUP INT TERM
     fi
     reference=silicon
     if [ -n "${SILICON_VERSION:-}" ]; then reference="silicon@${version#v}"; fi
-    "$apps" --home "$apps_home" install "$reference" --yes || fail 'could not install Silicon through Silicon Apps'
+    in_turn "$apps" --home "$apps_home" install "$reference" --yes || fail 'could not install Silicon through Silicon Apps'
     # A bundle from an earlier installer may come first on PATH.
     if [ -d "$prefix/lib/silicon" ]; then
         prefix=$(CDPATH= cd -- "$prefix" && pwd -P)
@@ -394,7 +416,7 @@ fi
 # Silicon Apps verifies its own package and starts the updater for the apps in that home.
 install_silicon_apps() {
     download https://apps.teamofsilicons.com/install.sh "$stage/install-apps.sh" 'could not download the Silicon Apps installer'
-    run 'could not install Silicon Apps' sh "$stage/install-apps.sh" --home "$1" --no-path --no-startup
+    in_turn sh "$stage/install-apps.sh" --home "$1" --no-path --no-startup || fail 'could not install Silicon Apps (its error is above)'
     apps="$1/.apps/bin/silicon-apps"
     run 'Silicon Apps binary cannot run on this system' "$apps" --version >/dev/null
 }
@@ -404,7 +426,7 @@ if [ -n "$package_home" ]; then
     install_silicon_apps "$package_home"
     reference=silicon
     if [ -n "${SILICON_VERSION:-}" ]; then reference="silicon@${version#v}"; fi
-    run 'could not update Silicon through Silicon Apps' "$apps" --home "$package_home" install "$reference" --yes
+    in_turn "$apps" --home "$package_home" install "$reference" --yes || fail 'could not update Silicon through Silicon Apps (its error is above)'
     link_package "$package_home"
     say "$("$prefix/bin/silicon" --version) is installed through Silicon Apps in $package_home, which keeps it up to date"
     exit 0

@@ -19,7 +19,7 @@ Silicon needs Linux or macOS, so on Windows it runs inside its own WSL2 system n
 
 **Installing.** `install.ps1` checks WSL2, creates the `Silicon` system and runs `provision.sh` in it. That script updates Ubuntu, checks and unpacks the Linux release, installs Silicon Apps, and records whether Windows starts the interpreter at logon.
 
-After `silicon update`, Silicon is a Silicon Apps package in `/home/silicon/.apps`. `provision.sh` then leaves the unpacked release alone and updates that package.
+If Silicon was moved to a Silicon Apps package in `/home/silicon/.apps`, `provision.sh` leaves the unpacked release alone and updates that package. `silicon update` makes that move only when port 80 is open to every user, because Silicon Apps cannot give Caddy its permission here.
 
 **Running a command.** `silicon.exe` passes the command to `launch.sh`, with its arguments, the current folder and the app settings. `launch.sh` translates Windows paths, checks that the Silicon's folder is on the Linux disk, and starts the Linux program.
 
