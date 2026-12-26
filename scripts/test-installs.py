@@ -29,7 +29,8 @@ TARGET = {'arm64': 'aarch64', 'aarch64': 'aarch64', 'x86_64': 'x86_64'}[platform
     '-apple-darwin' if MAC else '-unknown-linux-gnu')
 NEW = re.search(r'^version = "(.+)"', (SOURCE / 'Cargo.toml').read_text(), re.M).group(1)
 RELEASES = 'https://github.com/teamofsilicons/silicon-stemcell/releases/download'
-APPS_INSTALLER = 'https://apps.teamofsilicons.com/install.sh'
+APPS = 'https://backend.apps.teamofsilicons.com'
+APPS_INSTALLER = f'{APPS}/install.sh'
 TOOLS = ['omnid', 'silicon-omni', 'omni', 'so', 'caddy']
 COMMANDS = ['silicon', 'si', *TOOLS]
 
@@ -102,7 +103,7 @@ def script(path, text):
 
 def catalog_version():
     system = f'{"macos" if MAC else "linux"}-{TARGET.split("-")[0]}'
-    url = f'https://apps.teamofsilicons.com/v1/apps/silicon/resolve?channel=production&target={system}'
+    url = f'{APPS}/v1/apps/silicon/resolve?channel=production&target={system}'
     return json.loads(subprocess.run(['/usr/bin/curl', '-fsS', url], check=True, capture_output=True).stdout)['release']['version']
 
 
