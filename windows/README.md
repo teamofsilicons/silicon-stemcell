@@ -43,7 +43,7 @@ Real Windows tests run on GitHub in [windows.yml](../.github/workflows/windows.y
 
 - `install.ps1 -NoService` turns the logon task off, and the choice is remembered. `-Service` turns it on again. `SILICON_NO_SERVICE=1` does the same as `-NoService`.
 - The launcher passes on only variables that belong to Silicon and its apps. The list is `forwarded` in [launcher/src/lib.rs](launcher/src/lib.rs).
-- `provision.sh` downloads the Silicon Apps installer from `apps.teamofsilicons.com`. `install.ps1` downloads the release from GitHub and the Ubuntu image from Ubuntu.
+- `provision.sh` downloads the Silicon Apps installer from `backend.apps.teamofsilicons.com`. `SILICON_APPS_BACKEND_URL` changes that. `install.ps1` downloads the release from GitHub and the Ubuntu image from Ubuntu.
 
 ## Where data is kept
 

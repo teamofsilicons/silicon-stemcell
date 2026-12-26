@@ -47,6 +47,7 @@ apps  = [dm, ring, write]
 <tr><td><code>home</code></td><td>a path, or <code>! command</code></td><td>Where the silicon lives. Defaults to the file's folder.</td></tr>
 <tr><td><code>apps</code></td><td>a list of app ids</td><td>The apps every isi can use.</td></tr>
 <tr><td><code>stream</code></td><td>a list of accounts, e.g. <code>["c:ana", "si:ops"]</code>, or <code>everyone</code></td><td>Who may watch everything the silicon does, live. Left out, only its public activity is streamed (below).</td></tr>
+<tr><td><code>accounts_backend_url</code>, <code>apps_backend_url</code></td><td>text, e.g. <code>"https://backend.accounts.acme.com"</code></td><td>Another company's Silicon Accounts or Silicon Apps. Leave them out to use ours. The flags <code>--accounts-backend-url</code> and <code>--apps-backend-url</code> come first, then <code>SILICON_ACCOUNTS_BACKEND_URL</code> and <code>SILICON_APPS_BACKEND_URL</code>, then this line. A token works only with the Accounts it came from.</td></tr>
 </tbody>
 </table>
 <p>There's no timezone setting. The silicon uses its account's timezone, or UTC if it has none.</p>

@@ -20,7 +20,7 @@ case ":$PATH:" in *:/usr/sbin:*) ;; *) PATH="$PATH:/usr/sbin" ;; esac
 case ":$PATH:" in *:/sbin:*) ;; *) PATH="$PATH:/sbin" ;; esac
 export PATH
 
-version=${SILICON_VERSION:-v8.0.9}
+version=${SILICON_VERSION:-v8.1.0}
 prefix=${SILICON_PREFIX:-"$HOME/.local/share/silicon"}
 manage_path=false
 if [ -z "${SILICON_PREFIX+x}" ] && [ "${SILICON_NO_PATH:-0}" != 1 ]; then manage_path=true; fi
@@ -33,6 +33,18 @@ commands='silicon si omnid silicon-omni omni so caddy'
 # silicon-interpreter runs .silicon files; `silicon` starts it with python3, so it is not a command of its own.
 binaries="$commands silicon-interpreter"
 notices='LICENSE LICENSES/README.md LICENSES/omni-LICENSE.txt LICENSES/caddy-LICENSE.txt LICENSES/caddy-AUTHORS.txt'
+
+# The only teamofsilicons.com address this installer uses. It serves the Silicon Apps installer.
+# Silicon Apps reads the same variable, so a company with its own Silicon Apps sets just this one.
+apps_backend=${SILICON_APPS_BACKEND_URL:-https://backend.apps.teamofsilicons.com}
+apps_backend=${apps_backend%/}
+case "$apps_backend" in
+    *[!A-Za-z0-9._:/%~-]*) fail "'$apps_backend' is not an address such as https://backend.apps.example.com" ;;
+    https://*) ;;
+    *) fail "'$apps_backend' must start with https://" ;;
+esac
+# Empty means that nobody chose one, but silicon-apps would take it for an address. WSL passes unset variables on like that.
+[ -n "${SILICON_APPS_BACKEND_URL:-}" ] || unset SILICON_APPS_BACKEND_URL
 
 case "$version" in ''|*[!A-Za-z0-9._-]*) fail "SILICON_VERSION must be a release tag, without slashes, not '$version'" ;; esac
 case "$repository" in ''|*[!A-Za-z0-9._/-]*) fail "invalid SILICON_REPOSITORY '$repository'" ;; esac
@@ -119,7 +131,7 @@ if [ "$system" = Linux ] && [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "$
         bootstrap=$(mktemp -d "${TMPDIR:-/tmp}/silicon-apps.XXXXXXXX") || fail 'could not create bootstrap directory'
         trap 'rm -rf "$bootstrap"' 0 HUP INT TERM
         curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
-            --connect-timeout 30 --max-time 120 https://apps.teamofsilicons.com/install.sh \
+            --connect-timeout 30 --max-time 120 "$apps_backend/install.sh" \
             -o "$bootstrap/install-apps.sh" || fail 'could not download Silicon Apps installer'
         in_turn sh "$bootstrap/install-apps.sh" --home "$apps_home" || fail 'could not install Silicon Apps'
         apps="$apps_home/.apps/bin/silicon-apps"
@@ -418,7 +430,7 @@ fi
 
 # Silicon Apps verifies its own package and starts the updater for the apps in that home.
 install_silicon_apps() {
-    download https://apps.teamofsilicons.com/install.sh "$stage/install-apps.sh" 'could not download the Silicon Apps installer'
+    download "$apps_backend/install.sh" "$stage/install-apps.sh" 'could not download the Silicon Apps installer'
     in_turn sh "$stage/install-apps.sh" --home "$1" --no-path --no-startup || fail 'could not install Silicon Apps (its error is above)'
     apps="$1/.apps/bin/silicon-apps"
     run 'Silicon Apps binary cannot run on this system' "$apps" --version >/dev/null

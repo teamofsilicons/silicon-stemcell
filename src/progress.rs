@@ -203,13 +203,7 @@ pub(crate) fn connect(yaml: std::path::PathBuf) -> Result<Value> {
         .show("running", "Connecting Silicon")
         .context(PRINT)?;
     let (result, shown) = thread::scope(|scope| {
-        let request = scope.spawn(|| {
-            crate::server::call(
-                &crate::server::daemon(true)?,
-                "connect",
-                json!({"yaml": cfg.path, "progress_streamed": true}),
-            )
-        });
+        let request = scope.spawn(|| crate::server::request_connect(&cfg.path, true));
         // Showing progress must never abandon the request or hide its answer.
         let mut shown = Ok(());
         while !request.is_finished() {

@@ -1,3 +1,4 @@
+use crate::endpoints::Backends;
 use crate::process::Starting;
 use crate::Recover;
 use crate::{
@@ -69,6 +70,9 @@ pub struct Connection {
     pub yaml: PathBuf,
     pub home: PathBuf,
     pub host: String,
+    /// The backends its connect named, so a restart keeps using them.
+    #[serde(default, skip_serializing_if = "Backends::is_empty")]
+    pub backends: Backends,
 }
 
 impl Connection {
@@ -286,6 +290,7 @@ pub fn descriptor(cfg: &Config) -> Connection {
         id,
         yaml: cfg.path.clone(),
         home: cfg.home.clone(),
+        backends: cfg.backends.clone(),
     }
 }
 
@@ -479,6 +484,8 @@ fn spawn_serve(dir: &Path) -> Result<(std::process::Child, u64)> {
         .current_dir(dir)
         // Started here, it is not supervised, whatever this CLI inherited.
         .env_remove("SILICON_SERVICE")
+        // Saved with this connection; it must not become every Silicon's Accounts.
+        .env_remove(crate::endpoints::ACCOUNTS_VAR)
         .env("SILICON_DETACHED", "1")
         .stdin(Stdio::null())
         .stdout(
@@ -897,6 +904,24 @@ pub fn call(daemon: &Daemon, action: &str, args: Value) -> Result<Value> {
         action,
         args,
     )
+}
+
+/// Ask the interpreter, started if needed, to connect `yaml` with the backends this command names.
+pub(crate) fn request_connect(yaml: &Path, progress_streamed: bool) -> Result<Value> {
+    let backends = Backends::from_env()?;
+    let daemon = daemon(true)?;
+    let mut args = json!({"yaml": yaml, "progress_streamed": progress_streamed});
+    if !backends.is_empty() {
+        // An older one would ignore them and send the token to its own default.
+        if daemon.version != env!("CARGO_PKG_VERSION") {
+            bail!(
+                "the running interpreter is Silicon {}, which may not know the backend addresses you chose, so nothing was connected; run `silicon stop`, then connect again",
+                daemon.version
+            );
+        }
+        args["backends"] = json!(backends);
+    }
+    call(&daemon, "connect", args)
 }
 
 pub fn internal(action: &str, args: Value) -> Result<Value> {
@@ -2592,7 +2617,7 @@ fn attempt_restore(app: &App, saved: &Connection) -> Result<Restored> {
         .map(|live| live.cfg.clone());
     let cfg = match live {
         Some(cfg) => cfg,
-        None => compile_connection(app, &saved.yaml)?,
+        None => compile_connection(app, &saved.yaml, &saved.backends)?,
     };
     let connection = descriptor(&cfg);
     // An earlier attempt that was cut short (a panic) may have connected it already.
@@ -3220,9 +3245,10 @@ fn handle(app: Arc<App>, mut request: Request) {
     {
         send(
             request,
-            Response::from_string(include_str!("dashboard.html")).with_header(
-                Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap(),
-            ),
+            Response::from_string(crate::endpoints::fill(include_str!("dashboard.html")))
+                .with_header(
+                    Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap(),
+                ),
         );
         return;
     }
@@ -3754,7 +3780,20 @@ fn control(app: &Arc<App>, body: &Value) -> Result<Value> {
             Ok(json!({"valid":true,"connection":descriptor(&cfg),"warnings":cfg.warnings}))
         }
         "list" => Ok(json!(app.registry.lock().recover().listed())),
-        "connect" => connect(app, text(args, "yaml")?, flag(args, "progress_streamed")?),
+        "connect" => {
+            let backends = match args.get("backends") {
+                Some(value) => serde_json::from_value::<Backends>(value.clone())
+                    .context("backends must hold addresses")?
+                    .checked()?,
+                None => Backends::default(),
+            };
+            connect(
+                app,
+                text(args, "yaml")?,
+                &backends,
+                flag(args, "progress_streamed")?,
+            )
+        }
         "disconnect" => disconnect(app, text(args, "target")?),
         "event" => app
             .runtime
@@ -3846,8 +3885,8 @@ fn control(app: &Arc<App>, body: &Value) -> Result<Value> {
 }
 
 /// Refuse a shared live home before refreshing its Starter cache.
-fn compile_connection(app: &App, yaml: impl AsRef<Path>) -> Result<Config> {
-    Config::load_for_connect(yaml, |home| {
+fn compile_connection(app: &App, yaml: impl AsRef<Path>, backends: &Backends) -> Result<Config> {
+    Config::load_for_connect(yaml, backends, |home| {
         if let Some(live) = app
             .runtime
             .silicons
@@ -3865,9 +3904,9 @@ fn compile_connection(app: &App, yaml: impl AsRef<Path>) -> Result<Config> {
 
 /// Connect a YAML while its caller waits. A saved Silicon still waiting for its restore is
 /// connected here instead; when this fails too it goes back to waiting, with this error.
-fn connect(app: &App, yaml: &str, progress_streamed: bool) -> Result<Value> {
+fn connect(app: &App, yaml: &str, backends: &Backends, progress_streamed: bool) -> Result<Value> {
     let _guard = interactive(app);
-    let cfg = compile_connection(app, yaml)?;
+    let cfg = compile_connection(app, yaml, backends)?;
     let connection = descriptor(&cfg);
     let mut warnings = cfg.warnings.clone();
     let log = cfg.home.join(".silicon/silicon.log");
@@ -4227,7 +4266,27 @@ mod hostname_tests {
             yaml: PathBuf::from("/test/silicon.yaml"),
             home: PathBuf::from("/test"),
             host: host.to_owned(),
+            backends: Backends::default(),
         }
+    }
+
+    #[test]
+    fn a_connection_keeps_the_backends_it_was_connected_with() {
+        // One saved by an earlier release has none, and a file without any stays as it was.
+        let saved = json!({"id":"si:a","yaml":"/a.yaml","home":"/a","host":"a.si.localhost"});
+        let mut connection: Connection = serde_json::from_value(saved.clone()).unwrap();
+        assert!(connection.backends.is_empty());
+        assert_eq!(serde_json::to_value(&connection).unwrap(), saved);
+        connection.backends.accounts = Some("https://acme.example".into());
+        let value = serde_json::to_value(&connection).unwrap();
+        assert_eq!(
+            value["backends"],
+            json!({"accounts":"https://acme.example"})
+        );
+        assert_eq!(
+            serde_json::from_value::<Connection>(value).unwrap(),
+            connection
+        );
     }
 
     #[test]

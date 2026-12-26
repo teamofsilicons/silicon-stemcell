@@ -3160,11 +3160,12 @@ fn render_unit(program: &Path, interpreter_home: Option<&Path>) -> String {
         "{UNIT_MARK}; `silicon service uninstall` removes it.\n\
          [Unit]\n\
          Description=Silicon interpreter\n\
-         Documentation=https://docs.teamofsilicons.com\n\
+         Documentation={}\n\
          StartLimitIntervalSec=0\n\
          \n\
          [Service]\n\
          Type=simple\n",
+        crate::endpoints::page("docs")
     );
     text.push_str(&format!(
         "ExecStart={} serve\n",
@@ -3219,7 +3220,10 @@ fn captured(name: &str) -> bool {
         || (CAPTURED_PREFIXES
             .iter()
             .any(|prefix| name.starts_with(prefix))
-            && !NEVER_LOADED.contains(&name))
+            && !NEVER_LOADED.contains(&name)
+            // Which Accounts a Silicon belongs to is saved with its connection: one terminal's
+            // choice must not become that of every Silicon this interpreter runs.
+            && name != crate::endpoints::ACCOUNTS_VAR)
 }
 
 /// service.env text for `vars`: one NAME=value per line, sorted, values escaped.
@@ -3447,5 +3451,18 @@ fn login_path(dir: &Path, shell: &Path) -> Result<String> {
     {
         Some(path) if output.status.success() => Ok(path.to_owned()),
         _ => Err(failure::command(dir, &shown, &output, &[])),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_terminals_accounts_never_become_every_silicons() {
+        assert!(!captured(crate::endpoints::ACCOUNTS_VAR));
+        // The interpreter updates itself through Silicon Apps, so it keeps that one.
+        assert!(captured(crate::endpoints::APPS_VAR));
+        assert!(captured("SILICON_TING_BACKEND_URL") && captured("ACCOUNTS_TELEMETRY"));
     }
 }

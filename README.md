@@ -1,4 +1,4 @@
-# Silicon 8.0.9
+# Silicon 8.1.0
 
 The local interpreter for Silicons. Silicon 8 adds the `.silicon` language: one readable file that names a Silicon's internal Silicons (isis), their models and prompts, and what happens on each event. `silicon.yaml` files from Silicon 7 keep working with the same command, unchanged.
 

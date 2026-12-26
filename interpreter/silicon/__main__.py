@@ -13,13 +13,16 @@
                                            run it here, in this terminal (--port and the rest imply --foreground)
   silicon service install FILE             keep it running: start at login, restart after a crash
   silicon service status|uninstall FILE    how that service is doing, or stop and remove it
+
+  --accounts-backend-url URL, --apps-backend-url URL (connect, run, service install)
+                                           use another company's Silicon Accounts or Silicon Apps
 """
 import argparse, fcntl, http.server, importlib.resources, json, os, re, stat, sys, threading, time, urllib.request
 
 from .lang import SiliconError
 from .omni import FakeOmni, OmniClient, OmniError, ensure_omni
 from .runtime import CATEGORIES, Silicon
-from . import service as svc
+from . import endpoints, service as svc
 
 
 def show_issues(issues):
@@ -177,8 +180,10 @@ def cmd_init(a):
 def cmd_connect(a):
     """Shows which of the silicon's models this device can run, asks which to start on, then runs it."""
     stamp = lambda line: print(time.strftime("%H:%M:%S"), line, flush=True)
-    if show_issues(Silicon(a.file, dry=True).check()):      # the file's mistakes first, before anything is started
+    checked = Silicon(a.file, dry=True)
+    if show_issues(checked.check()):                        # the file's mistakes first, before anything is started
         return 1
+    endpoints.use(checked.main.env)
     try:
         omni = real_omni(a, stamp)
     except OmniError as e:
@@ -207,8 +212,10 @@ def cmd_connect(a):
 
 def cmd_run(a):
     stamp = lambda line: print(time.strftime("%H:%M:%S"), line, flush=True)
-    if show_issues(Silicon(a.file, dry=True).check()):
+    checked = Silicon(a.file, dry=True)
+    if show_issues(checked.check()):
         return 1
+    endpoints.use(checked.main.env)
     try:
         omni = FakeOmni() if a.fake else real_omni(a, stamp)
     except OmniError as e:
@@ -358,6 +365,10 @@ def cmd_tell(a):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="silicon", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    backends = argparse.ArgumentParser(add_help=False, argument_default=argparse.SUPPRESS)
+    for setting in endpoints.SETTINGS:
+        backends.add_argument("--" + setting.replace("_", "-"), metavar="URL")
+        p.add_argument("--" + setting.replace("_", "-"), metavar="URL", default=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check").add_argument("file")
     m = sub.add_parser("models")
@@ -372,7 +383,7 @@ def main(argv=None):
     t.add_argument("--reply", action="append")
     t.add_argument("--state")
     sub.add_parser("init").add_argument("name")
-    c = sub.add_parser("connect")
+    c = sub.add_parser("connect", parents=[backends])
     c.add_argument("file")
     c.add_argument("--port", type=int, default=0)
     c.add_argument("--omni")
@@ -380,7 +391,7 @@ def main(argv=None):
     c.add_argument("--choose", action="store_true")
     c.add_argument("--foreground", action="store_true")
     c.set_defaults(tings=None, once=False, wait=0, fake=False)
-    r = sub.add_parser("run")
+    r = sub.add_parser("run", parents=[backends])
     r.add_argument("file")
     r.add_argument("--port", type=int, default=0)
     r.add_argument("--fake", action="store_true")
@@ -390,7 +401,7 @@ def main(argv=None):
     r.add_argument("--tings")
     r.add_argument("--once", action="store_true")
     r.add_argument("--wait", type=float, default=60)
-    sv = sub.add_parser("service")
+    sv = sub.add_parser("service", parents=[backends])
     sv.add_argument("action", choices=["install", "uninstall", "status"])
     sv.add_argument("file")
     tl = sub.add_parser("tell")
@@ -401,6 +412,7 @@ def main(argv=None):
     tl.add_argument("session", nargs="?")
     a = p.parse_args(argv)
     try:
+        endpoints.flags(a)
         return {"check": cmd_check, "models": cmd_models, "setup": cmd_setup, "init": cmd_init, "connect": cmd_connect, "test": cmd_test, "run": cmd_run,
                 "service": cmd_service, "tell": cmd_tell}[a.cmd](a)
     except (SiliconError, OmniError) as e:

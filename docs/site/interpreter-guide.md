@@ -41,11 +41,14 @@ It should read like config, even to a non-dev.
 | `home` | path, or `! command` | `! pwd`: the folder the file is in | Where the silicon lives on the device. | Decided |
 | `apps` | list of app ids | `[]` | Apps every isi in the silicon can use. | Decided |
 | `stream` | list of accounts `["c:ana", "si:ops"]`, or `everyone` | none: only public activity is streamed | Who may watch everything the silicon does, live on Silicon Stream (below). | Draft |
+| `accounts_backend_url`, `apps_backend_url` | text: an `https://` address | our Accounts and Apps | Another company's Silicon Accounts or Silicon Apps. `--accounts-backend-url` and `--apps-backend-url` come first, then `$SILICON_ACCOUNTS_BACKEND_URL` and `$SILICON_APPS_BACKEND_URL`, then this line. A token is never sent to another Accounts than the one that accepted it | Draft |
 
 **Signing in.** At its start, a silicon with a token signs in to Silicon Accounts and to its apps. What can't sign in then,
 because a server is down or there is no network, is tried again until it can: after about 5 seconds, then with growing
 pauses of up to 5 minutes. The silicon runs meanwhile, and its DMs arrive once it is signed in. Only a token that
-Accounts refuses is not tried again: correct it, then start the silicon again.
+Accounts refuses is not tried again: correct it, then start the silicon again. When a sign-in ends later, or an update
+replaces `dm` or `silicon-accounts`, the silicon signs in again by itself and goes on: after about 30 seconds, and
+after up to 5 minutes if it keeps ending at once.
 
 **Streaming.** With `stream` set, a running silicon owns a Silicon Stream room named after its `id` and sends its
 log there, one frame per line, on the track `activity` (`text/plain`): sends and replies (first line), tool calls,

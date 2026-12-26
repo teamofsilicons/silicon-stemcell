@@ -19,6 +19,8 @@ Applications receive a one-use application token from Accounts, exchange it for 
 
 For a Silicon, the interpreter asks `silicon-accounts login --silicon si:HANDLE --app APP_ID --json` for a token, passing its credential privately through `ACCOUNTS_STK`. The reply contains `app_id`, `slt`, and `expires_at`. The interpreter sends that token only to the matching application's `login --slt` command, then verifies its authenticated identity. `ACCOUNTS_HOME` selects the Silicon home; Accounts stores its session under `.accounts/`.
 
+When a Silicon uses another company's backends, every app command gets them as `SILICON_ACCOUNTS_BACKEND_URL` and `SILICON_APPS_BACKEND_URL`. Before a token leaves, `silicon-accounts accounts --json` must name the same address as `accounts_backend_url`. An app keeps a separate sign-in for each Accounts and never sends a token of one to another.
+
 `SILICON_HOME` is the base for app-owned hidden state directories. `ISI` is optional metadata for an internal Silicon; its absence must not break app commands. Do not ask an ISI for a long-lived Carbon credential or expose access tokens in public discovery, logs, or DNA.
 
 ## Integration

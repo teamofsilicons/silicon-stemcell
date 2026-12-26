@@ -1,6 +1,7 @@
 """Loads a .silicon file and runs it: evaluator, isis, sessions, events, timers."""
 import ast, datetime, importlib.util, json, os, queue, re, shutil, subprocess, sys, time
 
+from . import endpoints
 from .lang import ISI_SETTINGS, SiliconError, old_times, parse
 from .omni import FakeOmni, OmniError
 from .values import (EMPTY, SKIP, Address, Bare, Count, Dest, Duration, Obj, SessionRef, Shell, Ting, deep,
@@ -9,7 +10,7 @@ from .values import (EMPTY, SKIP, Address, Bare, Count, Dest, Duration, Obj, Ses
 CATEGORIES = ("design", "code", "research", "fast", "economy", "open-weight")   # omni's categories.json
 RECEIVED = ("new_message", "dm.new_message", "dm.msg.received", "dm.new")
 SENT = ("message_sent", "dm.msg.sent", "dm.ack")
-SETTINGS = ("id", "token", "home", "apps", "setup", "stream")
+SETTINGS = ("id", "token", "home", "apps", "setup", "stream", *endpoints.SETTINGS)
 NUDGE = "This session has been running a while. If it's a good moment, start a fresh one."
 current = None          # the running Silicon, for `from silicon import send, state, log`
 
@@ -73,6 +74,7 @@ class Silicon:
         self.signed_in, self.children = [], []              # apps signed in as this silicon; processes to stop with it
         self._omni_retry = 0                                # when a dead omni may be tried again (time.monotonic)
         self.program = self._stamp()
+        self.account = lambda: False                        # signs the silicon in again at Silicon Accounts, once connected
         self.app_home = ""                                  # where apps keep this silicon's sign-in, once connected
         self.stream_url = ""                                # where people watch this silicon, once it streams
         self.state, self.sessions, self.model_overrides, self.state_dir = {}, {}, {}, ""
@@ -249,6 +251,12 @@ class Silicon:
         for v in viewers:
             if not re.fullmatch(r"everyone|(c|si):[\w.-]+", v):
                 self.issue("error", f"stream: '{v}' is not an account like \"c:ana\" or \"si:bot\", or everyone")
+        for setting in endpoints.SETTINGS:
+            if setting in self.main.env:
+                try:
+                    endpoints.address(self.main.env[setting])
+                except SiliconError as e:
+                    self.issue("error", f"{setting}: {e.msg}")
         if viewers and self.id == "anon":
             self.issue("error", "stream needs the silicon's own id: an anon silicon can't own a Stream room")
         if self.app_settings.get("silicon-stream", {"activity": "off"}) != {"activity": "off"}:
@@ -1068,6 +1076,7 @@ class Silicon:
         self.log("a new version of silicon was installed; restarting on it", kind="start")
         for child in self.children:
             child.terminate()
+        endpoints.forget()
         os.execv(sys.executable, [sys.executable] + sys.argv)
 
     def ask_omni(self):

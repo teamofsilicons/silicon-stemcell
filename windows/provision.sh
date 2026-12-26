@@ -11,6 +11,16 @@ service=${6:-task}
 # The task's name, one per Windows user: `Silicon Interpreter <user SID>` in the root folder.
 task_name=${7:-}
 fail() { printf 'Silicon WSL provisioning: %s\n' "$*" >&2; exit 2; }
+# The only teamofsilicons.com address used here, as in install.sh; install.ps1 passes it on.
+apps_backend=${SILICON_APPS_BACKEND_URL:-https://backend.apps.teamofsilicons.com}
+apps_backend=${apps_backend%/}
+case "$apps_backend" in
+    *[!A-Za-z0-9._:/%~-]*) fail "'$apps_backend' is not an address such as https://backend.apps.example.com" ;;
+    https://*) ;;
+    *) fail "'$apps_backend' must start with https://" ;;
+esac
+# Empty means that nobody chose one, but silicon-apps would take it for an address. WSL passes unset variables on like that.
+[ -n "${SILICON_APPS_BACKEND_URL:-}" ] || unset SILICON_APPS_BACKEND_URL
 # Shell-quoted argv, so an error names exactly what ran.
 command_line() {
     line=
@@ -268,7 +278,7 @@ bootstrap=$(mktemp -d)
 trap 'rm -rf "$bootstrap"' EXIT HUP INT TERM
 curl_limits='--connect-timeout 30 --speed-limit 1024 --speed-time 120 --max-time 3600 --retry 3 --retry-delay 5'
 # shellcheck disable=SC2086
-run 'could not download the Silicon Apps installer' curl --proto '=https' --tlsv1.2 -fsSL $curl_limits https://apps.teamofsilicons.com/install.sh -o "$bootstrap/install-apps.sh"
+run 'could not download the Silicon Apps installer' curl --proto '=https' --tlsv1.2 -fsSL $curl_limits "$apps_backend/install.sh" -o "$bootstrap/install-apps.sh"
 chmod 755 "$bootstrap"
 chmod 644 "$bootstrap/install-apps.sh"
 in_turn runuser -u silicon -- env HOME=/home/silicon sh "$bootstrap/install-apps.sh" --home /home/silicon --no-path --no-startup || fail 'could not install Silicon Apps in WSL (its error is above)'

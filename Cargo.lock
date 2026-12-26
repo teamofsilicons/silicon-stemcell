@@ -1052,7 +1052,7 @@ dependencies = [
 
 [[package]]
 name = "silicon"
-version = "8.0.9"
+version = "8.1.0"
 dependencies = [
  "anyhow",
  "cel-interpreter",
@@ -1061,6 +1061,7 @@ dependencies = [
  "clap",
  "libc",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "serde_yaml",

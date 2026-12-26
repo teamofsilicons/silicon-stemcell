@@ -2,6 +2,8 @@
 for it in tests and `silicon test`. Both have the same six methods."""
 import base64, json, mimetypes, os, shutil, socket, subprocess, threading, time
 
+from .endpoints import page
+
 
 class OmniError(Exception):
     pass
@@ -45,7 +47,7 @@ def ensure_omni(log):
         apps = next((x for x in (os.path.join(_apps_bin(), "silicon-apps"), shutil.which("silicon-apps")) if x and os.path.exists(x)), None)
         if not apps:
             raise OmniError("Omni is not installed, and Silicon Apps is not here to install it. Install Silicon Apps "
-                            "with: curl -fsSL https://apps.teamofsilicons.com/install.sh | sh")
+                            f"with: curl -fsSL {page('apps')}/install.sh | sh")
         log("[start] omni 2 is not installed; installing it with Silicon Apps")
         done = subprocess.run([apps, "install", "omni", "--yes"], capture_output=True, text=True)
         exe = find_omni()

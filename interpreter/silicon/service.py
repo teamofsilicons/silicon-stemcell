@@ -6,6 +6,8 @@ Starting a silicon by hand installs this too (hand_over in __main__), and only o
 """
 import fcntl, getpass, hashlib, os, plistlib, re, shutil, signal, subprocess, sys, time
 
+from . import endpoints
+
 MAC = sys.platform == "darwin"
 
 LABEL, UNIT = "com.teamofsilicons.silicon", "silicon"       # src/service.rs uses these for the silicon.yaml interpreter
@@ -72,7 +74,7 @@ def render_unit(argv, cwd, env):
     return ("# Written by `silicon service install`; `silicon service uninstall FILE` removes it.\n"
             "[Unit]\n"
             f"Description=Silicon {file}\n"
-            "Documentation=https://docs.teamofsilicons.com\n"
+            f"Documentation={endpoints.page('docs')}\n"
             "StartLimitIntervalSec=0\n"
             "\n"
             "[Service]\n"
@@ -197,7 +199,7 @@ def service(action, file, state_dir=None):
                   "(sudo systemctl disable --now), then run this again.")
             return 1
         argv, cwd = [exe, "run", file], os.path.dirname(file)
-        env = {"PATH": os.defpath, **{k: os.environ[k] for k in CARRIED if os.environ.get(k)}}
+        env = {"PATH": os.defpath, **{k: os.environ[k] for k in CARRIED if os.environ.get(k)}, **endpoints.carried()}
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(render_plist(name_for(file), argv, cwd, env, log) if MAC else render_unit(argv, cwd, env))

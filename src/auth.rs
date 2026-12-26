@@ -38,23 +38,71 @@ const RETRY_AFTER_SECONDS: i64 = 10 * 60;
 /// A reconnect (say, after fixing silicon.token) is a new generation and checks at once.
 type Failure = (PathBuf, Option<uuid::Uuid>, String);
 
-/// When each automatic check last failed (UTC seconds). Wall-clock time: a laptop that
-/// slept through the wait does not wait again on waking.
+/// Until when each app is left alone after a failed automatic check (UTC seconds). Wall-clock
+/// time: a laptop that slept through the wait does not wait again on waking.
 static FAILED: Mutex<BTreeMap<Failure, i64>> = Mutex::new(BTreeMap::new());
+
+/// How often in a row an ended session was signed in again, and when last. An app whose sessions
+/// end at once is not signed in at every check: the pauses double, from a minute to an hour.
+static AGAIN: Mutex<BTreeMap<Failure, (u32, i64)>> = Mutex::new(BTreeMap::new());
+const LONGEST_PAUSE_SECONDS: i64 = 60 * 60;
+/// A session that a check still finds after this time has held: the next end is a first one.
+const HELD_SECONDS: i64 = 10 * 60;
+
+/// The app's session ended again too soon after the last sign-in; it waits this many seconds.
+#[derive(Debug)]
+struct EndedAgain(i64);
+
+impl std::fmt::Display for EndedAgain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the session ended soon after the last sign-in")
+    }
+}
+impl std::error::Error for EndedAgain {}
+
+/// Counts one more sign-in after an ended session, or says how long it has to wait first.
+fn sign_in_again(failure: Failure, now: i64) -> std::result::Result<(), EndedAgain> {
+    let mut again = AGAIN.lock().recover();
+    // Old ones no longer count, nor do those from before the clock was set back.
+    again.retain(|_, (_, last)| (0..2 * LONGEST_PAUSE_SECONDS).contains(&(now - *last)));
+    let (count, last) = again.get(&failure).copied().unwrap_or((0, now));
+    let pause = match count {
+        0 => 0,
+        // 60 * 2^6 is already more than an hour.
+        n => (60 << (n - 1).min(6)).min(LONGEST_PAUSE_SECONDS),
+    };
+    let left = pause - (now - last);
+    if left > 0 {
+        return Err(EndedAgain(left));
+    }
+    again.insert(failure, (count + 1, now));
+    Ok(())
+}
+
+/// A check found the app still signed in.
+fn session_holds(failure: &Failure, now: i64) {
+    let mut again = AGAIN.lock().recover();
+    if again
+        .get(failure)
+        .is_some_and(|(_, last)| now - last >= HELD_SECONDS)
+    {
+        again.remove(failure);
+    }
+}
 
 fn failed_check(home: &Path, generation: Option<uuid::Uuid>, key: &str) -> Failure {
     (canonical(home), generation, key.to_owned())
 }
 
-/// True while an automatic check that failed at most ten minutes ago is left alone.
+/// True while an app is left alone after a failed automatic check.
 fn waiting(home: &Path, generation: Option<uuid::Uuid>, key: &str, now: i64) -> bool {
     let failure = failed_check(home, generation, key);
     let mut failed = FAILED.lock().recover();
-    failed.retain(|_, at| (0..RETRY_AFTER_SECONDS).contains(&(now - *at)));
+    failed.retain(|_, until| (1..=LONGEST_PAUSE_SECONDS).contains(&(*until - now)));
     failed.contains_key(&failure)
 }
 
-/// A check that succeeded, automatically or explicitly, is not held back in any generation.
+/// A check that succeeded, automatically or explicitly, does not wait in any generation.
 fn forgive(home: &Path, key: &str) {
     let home = canonical(home);
     FAILED
@@ -161,12 +209,119 @@ fn grants(home: &Path) -> Result<BTreeMap<String, String>> {
     )
 }
 
-fn signed_out(home: &Path) -> Result<BTreeSet<String>> {
+/// Which Accounts each token was accepted by (`token:<fingerprint>`) and which one signed each
+/// app in (`app:<reference>`). A token goes back only to its own Accounts, and a session of
+/// another Accounts is another identity's, even under the same `si:` name.
+fn issuers(home: &Path) -> Result<BTreeMap<String, String>> {
     state(
+        home,
+        &home.join(".silicon/auth-accounts.json"),
+        "Silicon Accounts addresses",
+    )
+}
+
+fn save_issuers(home: &Path, issuers: &BTreeMap<String, String>) -> Result<()> {
+    save(&home.join(".silicon/auth-accounts.json"), issuers)
+}
+
+fn token_key(stk: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, stk.as_bytes());
+    let hex: String = digest.as_ref()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("token:{hex}")
+}
+
+/// The Accounts that `accounts` says it would send this home's token to. One from before
+/// backends had their own addresses does not say.
+fn reported_accounts(home: &Path, accounts: &Path) -> Option<String> {
+    let mut ask = crate::command(accounts, home);
+    crate::process::output(ask.args(["accounts", "--json"]), Limit::App)
+        .ok()
+        .and_then(|output| serde_json::from_slice::<Value>(&output.stdout).ok())
+        .and_then(|info| {
+            info.get("accounts_backend_url")?
+                .as_str()
+                .map(str::to_owned)
+        })
+}
+
+/// Called before a token leaves this process. `chosen` is the Accounts somebody named, and
+/// `reported` the one silicon-accounts would really use.
+fn check_token_address(
+    issuers: &BTreeMap<String, String>,
+    sid: &str,
+    stk: &str,
+    chosen: Option<&str>,
+    reported: Option<&str>,
+) -> Result<()> {
+    use crate::endpoints::same_accounts;
+    if let Some(chosen) = chosen.filter(|to| !reported.is_some_and(|at| same_accounts(at, to))) {
+        bail!(
+            "this Silicon uses the Silicon Accounts at {chosen}, but silicon-accounts names {}; the token of {sid} was not sent. Update silicon-accounts with `silicon-apps update silicon-accounts`, then connect again",
+            reported.unwrap_or("no address")
+        );
+    }
+    match (issuers.get(&token_key(stk)), reported) {
+        (Some(from), None) => bail!(
+            "the token of {sid} is from the Silicon Accounts at {from}, and silicon-accounts does not say which one it uses; the token was not sent. Update silicon-accounts with `silicon-apps update silicon-accounts`, then connect again"
+        ),
+        (Some(from), Some(to)) if !same_accounts(from, to) => bail!(
+            "the token of {sid} is from the Silicon Accounts at {from}, and this Silicon now uses {to}; the token was not sent there. Create a token for {sid} at {to} and put it in silicon.token, or go back to the earlier address (--accounts-backend-url, SILICON_ACCOUNTS_BACKEND_URL or silicon.accounts_backend_url), then connect again"
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// The apps somebody signed out with `si auth remove`. Automatic checks leave them alone.
+fn signed_out(home: &Path) -> Result<BTreeSet<String>> {
+    let path = home.join(".silicon/auth-removed.json");
+    if path.exists() {
+        return state(home, &path, "signed-out apps");
+    }
+    // Up to 8.0.9 the list was in another file and also took in apps whose session had merely
+    // ended, for example because an update moved them to a new address. silicon.log tells which
+    // those are; any other stays signed out.
+    let mut apps: BTreeSet<String> = state(
         home,
         &home.join(".silicon/auth-signed-out.json"),
         "signed-out apps",
-    )
+    )?;
+    if !apps.is_empty() {
+        let ended = ended(home)?;
+        apps.retain(|app| !ended.contains(&origin(app)));
+    }
+    save(&path, &apps)?;
+    Ok(apps)
+}
+
+/// The apps that silicon.log and its older copies name as signed out because a session ended.
+fn ended(home: &Path) -> Result<BTreeSet<String>> {
+    use std::io::BufRead;
+    const SAID: &[u8] = b"[session ended; run si auth setup to sign in again]";
+    let log = home.join(".silicon/silicon.log");
+    let copies = (1..=crate::LOG_KEEP).map(|copy| crate::numbered(&log, &copy.to_string()));
+    let mut apps = BTreeSet::new();
+    for path in std::iter::once(log.clone()).chain(copies) {
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+        };
+        for line in std::io::BufReader::new(file).split(b'\n') {
+            let line = line.with_context(|| format!("read {}", path.display()))?;
+            // [auth] [APP/daemon] [time] [message]
+            if let Some(rest) = line
+                .strip_prefix(b"[auth] [")
+                .filter(|_| line.ends_with(SAID))
+            {
+                let end = rest.iter().position(|c| b"/]".contains(c)).unwrap_or(0);
+                apps.insert(String::from_utf8_lossy(&rest[..end]).into_owned());
+            }
+        }
+    }
+    Ok(apps)
 }
 
 fn set_signed_out(home: &Path, reference: &str, removed: bool) -> Result<()> {
@@ -176,7 +331,7 @@ fn set_signed_out(home: &Path, reference: &str, removed: bool) -> Result<()> {
     } else {
         apps.remove(reference);
     }
-    save(&home.join(".silicon/auth-signed-out.json"), &apps)
+    save(&home.join(".silicon/auth-removed.json"), &apps)
 }
 
 /// The managed app registry, read under the home's lock like every write of it, so a
@@ -262,11 +417,12 @@ fn drop_records(home: &Path, reference: &str) -> Result<bool> {
     for (name, what) in [
         ("auth-grants.json", "app grant identities"),
         ("auth-checked.json", "auth check timestamps"),
+        ("auth-accounts.json", "Silicon Accounts addresses"),
     ] {
         let path = home.join(".silicon").join(name);
         let mut kept: BTreeMap<String, Value> = state(home, &path, what)?;
         let before = kept.len();
-        kept.retain(|key, _| !keyed_to(key, reference));
+        kept.retain(|key, _| !keyed_to(key, reference) && key != &format!("app:{reference}"));
         if kept.len() != before {
             save(&path, &kept)?;
             records = true;
@@ -381,10 +537,24 @@ fn ensure_all_using(
                     Ok(Foreign::SignedOut(error)) => (SIGNED_OUT, error),
                     Err(error) => ("automatic credential check failed", error),
                 };
+                let wait = error.downcast_ref::<EndedAgain>().map(|again| again.0);
                 FAILED.lock().recover().insert(
                     failed_check(home, generation, &key),
-                    chrono::Utc::now().timestamp(),
+                    chrono::Utc::now().timestamp() + wait.unwrap_or(RETRY_AFTER_SECONDS),
                 );
+                if let Some(wait) = wait {
+                    note(
+                        home,
+                        generation,
+                        "auth",
+                        &origin(&command),
+                        &format!(
+                            "{error}; it is signed in again in {} min at the earliest, and sessions start without it until then",
+                            (wait + 59) / 60
+                        ),
+                    );
+                    continue;
+                }
                 // An app only the registry still lists may be long gone; say how to drop it.
                 let unconfigured = if configured_commands.contains(&command) {
                     String::new()
@@ -1087,6 +1257,8 @@ fn confirmed(
     forgive(home, key);
     note(home, generation, "auth", app_id, message);
     if check == Check::Automatic {
+        let now = chrono::Utc::now().timestamp();
+        session_holds(&failed_check(home, generation, key), now);
         return Ok(());
     }
     set_signed_out(home, &app.reference, false)?;
@@ -1113,18 +1285,51 @@ fn authenticate_inner(
     let (contract, authenticated, identity) = app.status()?;
     let mut grants = grants(home)?;
     let key = serde_json::to_string(&(sid, &app.reference))?;
+    let chosen = crate::endpoints::chosen(home).accounts;
+    let reported = reported_accounts(home, accounts);
+    let mut issuers = issuers(home)?;
+    let app_key = format!("app:{}", app.reference);
+    let token_may_go =
+        check_token_address(&issuers, sid, stk, chosen.as_deref(), reported.as_deref());
+    let address = chosen.or(reported);
+    // An app signed in before Silicon recorded this counts as signed in by today's Accounts.
+    let moved = match (issuers.get(&app_key), &address) {
+        (Some(from), Some(to)) => !crate::endpoints::same_accounts(from, to),
+        _ => false,
+    };
     if authenticated && identity.is_none() {
         *foreign = true;
         bail!("{app_id} reports an authenticated session without an account identity; update the app to the Silicon Accounts CLI contract");
     }
-    let belongs_to_silicon = identity.as_deref().is_some_and(|owner| {
-        owner == sid || grants.get(&key).is_some_and(|recorded| recorded == owner)
-    });
+    let belongs_to_silicon = !moved
+        && identity.as_deref().is_some_and(|owner| {
+            owner == sid || grants.get(&key).is_some_and(|recorded| recorded == owner)
+        });
+    // Recorded only once Accounts or the app confirmed the identity, so an address with a
+    // typing mistake in it never becomes a token's own.
+    let address = address.filter(|_| token_may_go.is_ok());
+    let mut issued_by = |home: &Path| {
+        let Some(address) = &address else { return };
+        let before = issuers.clone();
+        issuers.insert(app_key.clone(), address.clone());
+        issuers
+            .entry(token_key(stk))
+            .or_insert_with(|| address.clone());
+        if issuers != before {
+            recorded(
+                home,
+                generation,
+                "the Silicon Accounts address of this sign-in could not be recorded",
+                save_issuers(home, &issuers),
+            );
+        }
+    };
     if check != Check::Fresh && authenticated && belongs_to_silicon {
         if !grants.contains_key(&key) {
             grants.insert(key.clone(), sid.to_owned());
             save(&home.join(".silicon/auth-grants.json"), &grants)?;
         }
+        issued_by(home);
         confirmed(
             home,
             generation,
@@ -1136,22 +1341,27 @@ fn authenticate_inner(
         )?;
         return Ok(app_id);
     }
-    // An ended session must stay ended until an explicit setup; never undo a user's logout.
+    // A session ends when it expires, when Accounts was away for too long, or when an update moves
+    // the app to a new address: the Silicon signs in again. What `si auth remove` signed out never
+    // gets here.
     if check == Check::Automatic && !authenticated && grants.contains_key(&key) {
-        set_signed_out(home, &app.reference, true)?;
+        sign_in_again(
+            failed_check(home, generation, &key),
+            chrono::Utc::now().timestamp(),
+        )?;
         note(
             home,
             generation,
             "auth",
             &app_id,
-            "session ended; run si auth setup to sign in again",
+            "session ended; signing in again",
         );
-        return Ok(app_id);
     }
     *foreign = check == Check::Automatic && authenticated && !belongs_to_silicon;
     if stk.trim().is_empty() || stk == "..." || stk.contains('\0') {
         bail!("silicon.token is required to authenticate {app_id} with Silicon Accounts; provide this Silicon's STK");
     }
+    token_may_go?;
     if app_id == "silicon-accounts" {
         let mut args = vec!["login", "--silicon", sid, "--json"];
         if authenticated && !belongs_to_silicon {
@@ -1180,6 +1390,7 @@ fn authenticate_inner(
         }
         grants.insert(key.clone(), sid.to_owned());
         save(&home.join(".silicon/auth-grants.json"), &grants)?;
+        issued_by(home);
         set_signed_out(home, &app.reference, false)?;
         confirmed(home, generation, app, &app_id, &key, check, "authenticated")?;
         return Ok(app_id);
@@ -1362,6 +1573,7 @@ fn authenticate_inner(
         "the app's account could not be recorded",
         save(&home.join(".silicon/auth-grants.json"), &grants),
     );
+    issued_by(&home);
     set_signed_out(&home, &app.reference, false)?;
     confirmed(
         &home,
@@ -1819,6 +2031,8 @@ set -eu
 case "$*" in
 'accounts --json') echo '{"app_id":"write"}' ;;
 'login status --json') cat "$SILICON_HOME/session.json" ;;
+'logout --help') ;;
+'logout') echo '{"authenticated":false}' > "$SILICON_HOME/session.json" ;;
 'login --slt slt_install_fixture')
     echo login >> "$SILICON_HOME/login-calls"
     if [ -f "$SILICON_HOME/reject-login" ]; then
@@ -1837,6 +2051,7 @@ esac
             r#"#!/bin/sh
 set -eu
 case "$*" in
+'accounts --json') echo "{\"accounts_backend_url\":\"${SILICON_ACCOUNTS_BACKEND_URL:?}\"}" ;;
 'login status --json') cat "$SILICON_HOME/accounts-status.json" ;;
 'login --silicon si:install-test --app write --json')
     echo mint >> "$SILICON_HOME/mint-calls"
@@ -1916,6 +2131,102 @@ esac
         Ok(())
     }
 
+    const OURS: &str = crate::endpoints::ACCOUNTS_BACKEND;
+    const ACME: &str = "https://backend.accounts.acme.example";
+
+    fn use_accounts(home: &Path, url: Option<&str>) {
+        let backends = crate::endpoints::Backends::from_settings(url, None).unwrap();
+        crate::endpoints::choose(home, backends, true);
+    }
+
+    fn mints(home: &Path) -> usize {
+        fs::read_to_string(home.join("mint-calls")).map_or(0, |calls| calls.lines().count())
+    }
+
+    #[test]
+    fn a_token_is_never_sent_to_another_accounts() -> Result<()> {
+        let dir = fixture()?;
+        let home = dir.path();
+        let apps = ["write".to_owned()];
+        let check = |stk| {
+            // A connect is a new generation, so an earlier failure does not hold it back.
+            ensure_all_scoped(home, SID, stk, &apps, uuid::Uuid::new_v4())
+        };
+        let signed_in = || -> Result<bool> {
+            let session: Value = serde_json::from_slice(&fs::read(home.join("session.json"))?)?;
+            Ok(session["authenticated"] == json!(true))
+        };
+        // Signed in before this was recorded: today's address is taken for its Accounts.
+        save(
+            &home.join("session.json"),
+            &json!({"authenticated":true,"id":SID}),
+        )?;
+        use_accounts(home, Some(OURS));
+        check("stk-ours")?;
+        assert_eq!(mints(home), 0);
+
+        // Another Accounts: the old session is not used there, and neither is the old token.
+        use_accounts(home, Some(ACME));
+        check("stk-ours")?;
+        assert_eq!(mints(home), 0);
+        assert!(!signed_in()?);
+        let error = ensure(home, SID, "stk-ours", "write").unwrap_err();
+        let text = failure::report(&error);
+        assert!(text.contains("was not sent there"), "{text}");
+        assert!(text.contains(OURS) && text.contains(ACME), "{text}");
+        assert!(!text.contains("stk-ours"));
+
+        // Its own token signs in, and each token works again at its own Accounts.
+        check("stk-acme")?;
+        assert_eq!((mints(home), signed_in()?), (1, true));
+        use_accounts(home, Some(crate::endpoints::ACCOUNTS_BACKEND));
+        check("stk-acme")?;
+        assert_eq!((mints(home), signed_in()?), (1, false));
+        check("stk-ours")?;
+        assert_eq!((mints(home), signed_in()?), (2, true));
+        let kept = fs::read_to_string(home.join(".silicon/auth-accounts.json"))?;
+        assert!(!kept.contains("stk-"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_address_that_refused_the_token_is_not_kept_for_it() -> Result<()> {
+        let dir = fixture()?;
+        let home = dir.path();
+        save(&home.join("session.json"), &json!({"authenticated":false}))?;
+        let issued = fs::read(home.join("issued.json"))?;
+        fs::write(home.join("issued.json"), "{}")?;
+        use_accounts(home, Some("https://typing-mistake.example"));
+        assert!(ensure(home, SID, "stk-acme", "write").is_err());
+        fs::write(home.join("issued.json"), issued)?;
+        use_accounts(home, Some(ACME));
+        ensure(home, SID, "stk-acme", "write")?;
+        assert_eq!(mints(home), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_tool_that_ignores_the_chosen_accounts_gets_no_token() -> Result<()> {
+        let none = BTreeMap::new();
+        let ours = BTreeMap::from([(token_key("stk-ours"), OURS.to_owned())]);
+        let check = |issuers, chosen, reported| {
+            check_token_address(issuers, SID, "stk-ours", chosen, reported)
+                .map_err(|error| error.to_string())
+        };
+        for reported in [None, Some(OURS)] {
+            let error = check(&none, Some(ACME), reported).unwrap_err();
+            assert!(error.contains("was not sent. Update"), "{error}");
+        }
+        assert_eq!(check(&none, Some(ACME), Some(ACME)), Ok(()));
+        assert_eq!(check(&ours, Some(OURS), Some(OURS)), Ok(()));
+        // Nobody chose: a tool from before backends had addresses signs in as it always did,
+        // unless the token is known to belong somewhere.
+        assert_eq!(check(&none, None, None), Ok(()));
+        assert!(check(&ours, None, None).is_err());
+        assert!(check(&ours, None, Some(ACME)).is_err());
+        Ok(())
+    }
+
     #[test]
     fn install_does_not_reuse_foreign_or_unidentified_sessions() -> Result<()> {
         for state in [
@@ -1931,6 +2242,125 @@ esac
                 ensure_scoped(home, SID, "fixture-stk", "write", uuid::Uuid::new_v4()).is_err()
             );
             assert!(registered(home)?.is_empty());
+        }
+        Ok(())
+    }
+
+    /// What an update to a version with another sign-in address looks like from here.
+    #[test]
+    fn an_app_whose_session_ended_is_signed_in_again() -> Result<()> {
+        let dir = fixture()?;
+        let home = dir.path();
+        let apps = ["write".to_owned()];
+        let check = || ensure_all_scoped(home, SID, "fixture-stk", &apps, uuid::Uuid::new_v4());
+        let signed_in = || -> Result<bool> {
+            let session: Value = serde_json::from_slice(&fs::read(home.join("session.json"))?)?;
+            Ok(session["authenticated"] == json!(true))
+        };
+        let end = || save(&home.join("session.json"), &json!({"authenticated":false}));
+        save(
+            &home.join("session.json"),
+            &json!({"authenticated":true,"id":SID}),
+        )?;
+        check()?;
+        assert_eq!(mints(home), 0);
+        end()?;
+        check()?;
+        assert!(signed_in()?);
+        assert_eq!(mints(home), 1);
+        // Accounts is away: nothing is given up, and the next check after that signs in.
+        end()?;
+        fs::rename(home.join("issued.json"), home.join("away"))?;
+        check()?;
+        assert!(!signed_in()?);
+        fs::rename(home.join("away"), home.join("issued.json"))?;
+        check()?;
+        assert!(signed_in()?);
+        // Somebody's own choice stays.
+        remove(home, "write")?;
+        let asked = mints(home);
+        check()?;
+        assert!(!signed_in()?);
+        assert_eq!(mints(home), asked);
+        Ok(())
+    }
+
+    #[test]
+    fn sessions_that_end_at_once_are_signed_in_with_growing_pauses() -> Result<()> {
+        let dir = fixture()?;
+        let home = dir.path();
+        let (apps, connection) = (["write".to_owned()], uuid::Uuid::new_v4());
+        let start_of_a_session = || ensure_all_scoped(home, SID, "fixture-stk", &apps, connection);
+        let end = || save(&home.join("session.json"), &json!({"authenticated":false}));
+        let mine = canonical(home);
+        let pass = |seconds: i64| {
+            for until in FAILED.lock().recover().iter_mut() {
+                if until.0 .0 == mine {
+                    *until.1 -= seconds;
+                }
+            }
+            for last in AGAIN.lock().recover().iter_mut() {
+                if last.0 .0 == mine {
+                    last.1 .1 -= seconds;
+                }
+            }
+        };
+        save(
+            &home.join("session.json"),
+            &json!({"authenticated":true,"id":SID}),
+        )?;
+        start_of_a_session()?;
+        // Five hours with a new session every half minute, and the app's own ends each time.
+        let mut at = Vec::new();
+        for step in 0..600 {
+            end()?;
+            let before = mints(home);
+            start_of_a_session()?;
+            if mints(home) > before {
+                at.push(step / 2);
+            }
+            pass(30);
+        }
+        assert_eq!(at, [0, 1, 3, 7, 15, 31, 63, 123, 183, 243]);
+        // One that holds for ten minutes starts from the beginning.
+        pass(3600);
+        start_of_a_session()?;
+        pass(600);
+        start_of_a_session()?;
+        let before = mints(home);
+        end()?;
+        start_of_a_session()?;
+        assert_eq!(mints(home), before + 1);
+        // A clock that ran a day ahead and is right again does not hold the app back for a day.
+        pass(-86_400);
+        end()?;
+        start_of_a_session()?;
+        assert_eq!(mints(home), before + 2);
+        Ok(())
+    }
+
+    #[test]
+    fn an_app_that_an_earlier_version_gave_up_is_signed_in_again() -> Result<()> {
+        for (log, comes_back) in [
+            ("[auth] [write/daemon] [2026-12-26T13:25:33+00:00] [session ended; run si auth setup to sign in again]\n", true),
+            ("[auth] [other/daemon] [2026-12-26T13:25:33+00:00] [session ended; run si auth setup to sign in again]\n", false),
+            ("[tool] [write/isi] [2026-12-26T13:25:33+00:00] [session ended; run si auth setup to sign in again]\n", false),
+        ] {
+            for name in ["silicon.log", "silicon.log.3"] {
+                let dir = fixture()?;
+                let home = dir.path();
+                let apps = ["write".to_owned()];
+                let key = serde_json::to_string(&(SID, "write"))?;
+                save(&home.join(".silicon/auth-grants.json"), &BTreeMap::from([(key, UUID)]))?;
+                save(&home.join(".silicon/auth-signed-out.json"), &["write"])?;
+                save(&home.join("session.json"), &json!({"authenticated":false}))?;
+                fs::write(home.join(".silicon").join(name), log)?;
+                for _ in 0..2 {
+                    ensure_all_scoped(home, SID, "fixture-stk", &apps, uuid::Uuid::new_v4())?;
+                    assert_eq!(mints(home), usize::from(comes_back), "{name}: {log}");
+                    assert_eq!(signed_out(home)?.contains("write"), !comes_back);
+                }
+            }
         }
         Ok(())
     }
