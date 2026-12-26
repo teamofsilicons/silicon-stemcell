@@ -23,11 +23,16 @@ Last updated: 2026-12-26
 
 `package-apps.py` adds two files to the build: `apps.yaml`, which describes the package, and `install-app.sh`. That script links the `si` command, and on Linux it lets Caddy use port 80. Then it calls `silicon-apps validate` and `silicon-apps pack`.
 
+## Reading a log
+
+[`logviz`](logviz/README.md) shows a `silicon.log` in the browser, with search and filters. It runs only on your own computer and is not part of a release.
+
 ## Run and test
 
 ```sh
 python3 -m py_compile scripts/package-apps.py
 sh -n install.sh interpreter/build.sh
+node scripts/logviz/test.mjs
 SILICON_SOURCE_DIR="$PWD" SILICON_PREFIX=/tmp/silicon-build SILICON_APPS_NO_DAEMON=1 sh install.sh
 ```
 

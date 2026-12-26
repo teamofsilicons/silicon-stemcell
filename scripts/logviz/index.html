@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logviz</title>
+<style>
+  :root { color-scheme: light; font: 14px system-ui, sans-serif; color: #26322e; background: #f5f6f3; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  button, input, select { font: inherit; }
+  button, select, input[type=search] { border: 1px solid #d7ddd6; border-radius: 7px; background: white; color: inherit; padding: 8px 11px; }
+  button { cursor: pointer; }
+  button:hover { background: #eef3ed; }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid #287555; outline-offset: 2px; }
+  header { display: flex; align-items: center; gap: 24px; padding: 18px 24px; border-bottom: 1px solid #dce1da; background: white; }
+  h1 { font-size: 20px; letter-spacing: -.7px; margin: 0; }
+  h1 span { color: #468368; }
+  #filename { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #64736a; }
+  .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #open { background: #245d46; color: white; border-color: #245d46; }
+  .toolbar { display: flex; gap: 10px; padding: 14px 24px; flex-wrap: wrap; }
+  #search { flex: 1; min-width: 180px; }
+  #status { padding: 0 24px 13px; font-size: 12px; color: #68756c; }
+  main { display: grid; grid-template-columns: minmax(300px, 41%) minmax(0, 1fr); border-top: 1px solid #dce1da; height: calc(100dvh - 166px); }
+  #entries { overflow: auto; padding: 10px; border-right: 1px solid #dce1da; }
+  .entry { display: block; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; margin-bottom: 4px; padding: 12px; }
+  .entry[aria-pressed=true] { background: #e8efe7; border-color: #b6cbb9; }
+  .entry-meta { display: flex; gap: 9px; align-items: center; color: #6b756f; font-size: 11px; }
+  .badge { color: #35634e; background: #e7ede7; border-radius: 4px; padding: 2px 5px; font-weight: 650; }
+  .error .badge { color: #a33636; background: #f9e6e4; }
+  time { margin-left: auto; white-space: nowrap; }
+  .preview { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  #detail { overflow: auto; padding: 24px; background: #fff; }
+  #detail h2 { font-size: 18px; margin: 0 0 8px; overflow-wrap: anywhere; }
+  #meta { color: #6b756f; font-size: 12px; margin-bottom: 20px; overflow-wrap: anywhere; }
+  #detail .actions { margin-bottom: 20px; }
+  #tree, pre { font: 12px/1.8 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+  summary { cursor: pointer; padding: 3px 0; overflow-wrap: anywhere; }
+  .children { padding-left: 18px; margin-left: 4px; border-left: 1px solid #e1e7df; }
+  .leaf { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; }
+  .key { color: #67706a; flex-shrink: 0; overflow-wrap: anywhere; max-width: 45%; }
+  .value { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; color: #275c3d; }
+  .number, .boolean { color: #956015; } .null { color: #999; }
+  .hint { color: #8a948c; font-weight: normal; }
+  .empty { padding: 48px 12px; text-align: center; color: #7a857d; line-height: 1.8; }
+  body.dragging { outline: 4px dashed #468368; outline-offset: -6px; }
+  [hidden] { display: none !important; }
+  @media(max-width: 750px) { header { padding: 14px; gap: 12px; flex-wrap: wrap; } .toolbar { padding: 12px; } main { height: auto; grid-template-columns: 1fr; } #entries { max-height: 38dvh; border-bottom: 1px solid #dce1da; } #detail { min-height: 45dvh; padding: 18px; } }
+</style>
+<header>
+  <h1>log<span>viz</span></h1><div id="filename">Open a log to get started</div>
+  <div class="actions"><label><input id="live" type="checkbox" disabled> Live</label><button id="reload" disabled>Reload</button><button id="open">Open file</button></div>
+  <input id="file" type="file" hidden>
+</header>
+<div class="toolbar">
+  <input id="search" type="search" placeholder="Search messages, keys, values…" aria-label="Search logs">
+  <select id="kind" aria-label="Event type"><option value="">All types</option></select>
+  <select id="origin" aria-label="Source"><option value="">All sources</option></select>
+  <select id="order" aria-label="Sort order"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select>
+</div>
+<div id="status" role="status">Files stay on this computer · drop a file anywhere</div>
+<main>
+  <nav id="entries" aria-label="Log entries"><div class="empty">Drop a .log, .json, or .jsonl file here<br>or choose Open file.</div></nav>
+  <section id="detail" aria-label="Entry detail"><div class="empty">Select an entry to explore its contents.</div></section>
+</main>
+<script type="module" src="app.mjs"></script>
+</html>
