@@ -54,6 +54,10 @@ def _why(data):
     return _error(data).get("message") or "it gave no reason"
 
 
+HELD = 600      # seconds a program must run before its end counts as a first one. Each new start may sign in anew,
+                # so one that ends at once must not be started again and again without longer pauses.
+
+
 def pauses(first=5, longest=300):
     """Seconds to wait before each next try: longer every time, and never quite the same, so that silicons that lost a
     server together don't all come back to it in the same second."""
@@ -329,9 +333,10 @@ def trim(value, limit=8000):
 
 def publish(rt, exe, home, room, lines, sign_in, track="activity", kind="text/plain", retry=30):
     """Feeds lines to one long `silicon-stream send`. When it ends (network, sign-in), it starts again after
-    `retry` seconds. Lines wait in the queue meanwhile; Stream keeps no history, so viewers see only what's live."""
+    `retry` seconds, later more. Lines wait in the queue meanwhile; Stream keeps no history, so viewers see only what's live."""
+    waits = pauses(retry)
     while True:
-        was = stamp(exe)
+        was, began = stamp(exe), time.monotonic()
         p = subprocess.Popen([exe, "send", room, "--stdin", "--lines", "--track", track, "--type", kind, "-q"],
                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              env={**os.environ, "SILICON_HOME": home})
@@ -347,8 +352,11 @@ def publish(rt, exe, home, room, lines, sign_in, track="activity", kind="text/pl
         _, err = p.communicate()                                # reaps it and closes its pipes
         why = (err.strip().splitlines() or [f"exit {p.returncode}"])[-1]
         rt.children.remove(p)
-        rt.log(f"stream {track} stopped ({why}); trying again in {retry}s", kind="warning")
-        time.sleep(retry)
+        if time.monotonic() - began >= HELD:
+            waits = pauses(retry)
+        wait = next(waits)
+        rt.log(f"stream {track} stopped ({why}); trying again in {wait:.0f}s", kind="warning")
+        time.sleep(wait)
         sign_in()
 
 
@@ -391,11 +399,11 @@ def end_when_replaced(p, exe, was, every=10):
 
 def watch_dm(rt, exe, home, me, sign_in=lambda: None, retry=30):
     """Feeds `dm inbox --watch` to the silicon as tings. When the inbox ends (network, sign-in, an update of dm), it
-    starts again after `retry` seconds. DM keeps the cursor, so messages sent meanwhile arrive then."""
-    seen, now = set(), []
+    starts again after `retry` seconds, later more. DM keeps the cursor, so messages sent meanwhile arrive then."""
+    seen, now, waits = set(), [], pauses(retry)
     atexit.register(lambda: [p.terminate() for p in now])   # the inbox must not outlive the silicon
     while True:
-        was = stamp(exe)
+        was, began = stamp(exe), time.monotonic()
         with subprocess.Popen([exe, "inbox", "--watch", "--mark-delivered", "--json"], stdout=subprocess.PIPE, text=True,
                               stderr=subprocess.DEVNULL, env={**os.environ, "SILICON_HOME": home}) as p:
             now[:] = [p]
@@ -410,6 +418,9 @@ def watch_dm(rt, exe, home, me, sign_in=lambda: None, retry=30):
                     seen.add(ting["id"])
                     rt.feed([ting])
         rt.children.remove(p)
-        rt.log(f"dm inbox stopped (exit {p.returncode}); starting it again in {retry}s", kind="warning")
-        time.sleep(retry)
+        if time.monotonic() - began >= HELD:
+            waits = pauses(retry)
+        wait = next(waits)
+        rt.log(f"dm inbox stopped (exit {p.returncode}); starting it again in {wait:.0f}s", kind="warning")
+        time.sleep(wait)
         sign_in()

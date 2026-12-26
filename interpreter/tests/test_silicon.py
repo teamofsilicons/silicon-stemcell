@@ -703,7 +703,34 @@ class DmInbox(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual([t["id"] for t in got], ["e1", "e2"])
         self.assertEqual(signed, [1])                                              # it signs in again before it retries
-        self.assertIn("dm inbox stopped (exit 3); starting it again in 0.05s", said)
+        self.assertIn("dm inbox stopped (exit 3); starting it again in 0s", said)
+
+    def test_an_inbox_that_ends_at_once_is_started_less_and_less_often(self):
+        """Each start may sign in anew, so a session that ends every time must not mean a sign-in every 30 seconds."""
+        import types
+        from unittest import mock
+        from silicon import apps
+        exe = os.path.join(tempfile.mkdtemp(prefix="silicon-bin-"), "dm")
+        with open(exe, "w") as f:
+            f.write("#!/bin/sh\n" + """echo '{"type": "message", "event_id": "'$$'", "message": {"sender": {"uuid": "a"}}}'\n""")
+        os.chmod(exe, 0o755)
+        now, slept, signed = [0], [], []
+
+        def sleep(seconds):
+            if len(slept) == 10:
+                raise KeyboardInterrupt
+            slept.append(seconds)
+            now[0] += seconds
+
+        def feed(tings):
+            now[0] += 700 if len(slept) == 8 else 1                                # the ninth run holds for a while
+        rt = types.SimpleNamespace(children=[], feed=feed, log=lambda line, kind="": None)
+        with mock.patch.object(apps, "time", types.SimpleNamespace(sleep=sleep, monotonic=lambda: now[0])), \
+                mock.patch.object(apps, "end_when_replaced", lambda *a: None), \
+                mock.patch.object(apps.random, "uniform", lambda a, b: b), self.assertRaises(KeyboardInterrupt):
+            apps.watch_dm(rt, exe, tempfile.mkdtemp(), "me", lambda: signed.append(1))
+        self.assertEqual(slept, [30, 60, 120, 240, 300, 300, 300, 300, 30, 60])
+        self.assertEqual(len(signed), 10)
 
 
 class OmniGoesAway(Case):
@@ -992,7 +1019,7 @@ class SignIn(Case):
         now_down(*down)
         for patch in (mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + os.environ["PATH"]}),
                       mock.patch.object(apps, "ACCOUNTS", os.path.join(self.bin, "silicon-accounts")),
-                      mock.patch.object(apps, "pauses", lambda: iter([0.05] * 2000))):
+                      mock.patch.object(apps, "pauses", lambda *first: iter([0.05] * 2000))):
             patch.start()
             self.addCleanup(patch.stop)
         return now_down

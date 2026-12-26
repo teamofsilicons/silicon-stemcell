@@ -8,6 +8,7 @@ Programs now call `backend.<app>.teamofsilicons.com`; `<app>.teamofsilicons.com`
 
 - **In one file per program:** `src/endpoints.rs` and `interpreter/silicon/endpoints.py`. The installers have theirs at the top.
 - **Another company's backends** can be named with a flag, a variable or a setting in the file, in that order. A token never goes to another Accounts than the one that accepted it.
+- **Empty is none.** Windows passes unset variables on to Linux as empty ones, and `silicon-apps` 0.4.2 refuses an empty address. A new installation on Windows failed because of that.
 - **Clean break:** `ACCOUNTS_URL` and `APPS_URL` are no longer read. The new names are `SILICON_ACCOUNTS_BACKEND_URL` and `SILICON_APPS_BACKEND_URL`.
 
 **After an update of its apps.** Silicon Apps installs `silicon-accounts` 0.9.0 and `dm` 0.21.0 while a silicon runs. Both start signed out. Tried with stand-ins: a running 8.0.9 then stays silent, in both kinds.
@@ -15,6 +16,7 @@ Programs now call `backend.<app>.teamofsilicons.com`; `<app>.teamofsilicons.com`
 - **`.silicon`:** the open `dm inbox` was still the old program, and asked the old address forever. `end_when_replaced` ends a program once its file is replaced, and the new one is started. The silicon signed in at Accounts only at its start; `_sign_in` now does it again when an app gets no token.
 - **Never a person's sign-in.** Without a name, `silicon-accounts login --app APP` of 0.9.0 opens the browser, and whoever confirms is signed in. A `.silicon` silicon called it that way whenever an app needed a new token, and never looked whose sign-in came back. It now names itself, and refuses an app that is signed in as somebody else.
 - **`silicon.yaml`:** an app that had been signed in and now says it isn't was put aside until `si auth setup APP`. That rule was meant for a person's own logout, but an outage or an update looks the same. It now signs in again at the next check. Only `si auth remove APP` keeps an app out.
+- **Sessions that end at once** are not signed in again and again. In `silicon.yaml` the pauses after such sign-ins grow from a minute to an hour (`sign_in_again` in `auth.rs`), in `.silicon` from 30 seconds to 5 minutes (`HELD` in `apps.py`). A session that holds for 10 minutes starts from the beginning.
 - **Apps put aside by an earlier version** come back too. The old list held both kinds, so `ended` in `auth.rs` looks in silicon.log for those whose session had merely ended. The rest stays out. The new list is `auth-removed.json`.
 
 **Once the servers are back.**

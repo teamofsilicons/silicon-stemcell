@@ -47,7 +47,8 @@ It should read like config, even to a non-dev.
 because a server is down or there is no network, is tried again until it can: after about 5 seconds, then with growing
 pauses of up to 5 minutes. The silicon runs meanwhile, and its DMs arrive once it is signed in. Only a token that
 Accounts refuses is not tried again: correct it, then start the silicon again. When a sign-in ends later, or an update
-replaces `dm` or `silicon-accounts`, the silicon signs in again by itself and goes on.
+replaces `dm` or `silicon-accounts`, the silicon signs in again by itself and goes on: after about 30 seconds, and
+after up to 5 minutes if it keeps ending at once.
 
 **Streaming.** With `stream` set, a running silicon owns a Silicon Stream room named after its `id` and sends its
 log there, one frame per line, on the track `activity` (`text/plain`): sends and replies (first line), tool calls,

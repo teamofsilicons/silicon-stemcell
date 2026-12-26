@@ -38,23 +38,70 @@ const RETRY_AFTER_SECONDS: i64 = 10 * 60;
 /// A reconnect (say, after fixing silicon.token) is a new generation and checks at once.
 type Failure = (PathBuf, Option<uuid::Uuid>, String);
 
-/// When each automatic check last failed (UTC seconds). Wall-clock time: a laptop that
-/// slept through the wait does not wait again on waking.
+/// Until when each app is left alone after a failed automatic check (UTC seconds). Wall-clock
+/// time: a laptop that slept through the wait does not wait again on waking.
 static FAILED: Mutex<BTreeMap<Failure, i64>> = Mutex::new(BTreeMap::new());
+
+/// How often in a row an ended session was signed in again, and when last. An app whose sessions
+/// end at once is not signed in at every check: the pauses double, from a minute to an hour.
+static AGAIN: Mutex<BTreeMap<Failure, (u32, i64)>> = Mutex::new(BTreeMap::new());
+const LONGEST_PAUSE_SECONDS: i64 = 60 * 60;
+/// A session that a check still finds after this time has held: the next end is a first one.
+const HELD_SECONDS: i64 = 10 * 60;
+
+/// The app's session ended again too soon after the last sign-in; it waits this many seconds.
+#[derive(Debug)]
+struct EndedAgain(i64);
+
+impl std::fmt::Display for EndedAgain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the session ended soon after the last sign-in")
+    }
+}
+impl std::error::Error for EndedAgain {}
+
+/// Counts one more sign-in after an ended session, or says how long it has to wait first.
+fn sign_in_again(failure: Failure, now: i64) -> std::result::Result<(), EndedAgain> {
+    let mut again = AGAIN.lock().recover();
+    let (count, last) = again.get(&failure).copied().unwrap_or((0, now));
+    let pause = match count {
+        0 => 0,
+        // 60 * 2^6 is already more than an hour.
+        n => (60 << (n - 1).min(6)).min(LONGEST_PAUSE_SECONDS),
+    };
+    // A clock that was set back does not make the wait longer.
+    let left = pause - (now - last).max(0);
+    if left > 0 {
+        return Err(EndedAgain(left));
+    }
+    again.insert(failure, (count + 1, now));
+    Ok(())
+}
+
+/// A check found the app still signed in.
+fn session_holds(failure: &Failure, now: i64) {
+    let mut again = AGAIN.lock().recover();
+    if again
+        .get(failure)
+        .is_some_and(|(_, last)| now - last >= HELD_SECONDS)
+    {
+        again.remove(failure);
+    }
+}
 
 fn failed_check(home: &Path, generation: Option<uuid::Uuid>, key: &str) -> Failure {
     (canonical(home), generation, key.to_owned())
 }
 
-/// True while an automatic check that failed at most ten minutes ago is left alone.
+/// True while an app is left alone after a failed automatic check.
 fn waiting(home: &Path, generation: Option<uuid::Uuid>, key: &str, now: i64) -> bool {
     let failure = failed_check(home, generation, key);
     let mut failed = FAILED.lock().recover();
-    failed.retain(|_, at| (0..RETRY_AFTER_SECONDS).contains(&(now - *at)));
+    failed.retain(|_, until| (1..=LONGEST_PAUSE_SECONDS).contains(&(*until - now)));
     failed.contains_key(&failure)
 }
 
-/// A check that succeeded, automatically or explicitly, is not held back in any generation.
+/// A check that succeeded, automatically or explicitly, does not wait in any generation.
 fn forgive(home: &Path, key: &str) {
     let home = canonical(home);
     FAILED
@@ -489,10 +536,24 @@ fn ensure_all_using(
                     Ok(Foreign::SignedOut(error)) => (SIGNED_OUT, error),
                     Err(error) => ("automatic credential check failed", error),
                 };
+                let wait = error.downcast_ref::<EndedAgain>().map(|again| again.0);
                 FAILED.lock().recover().insert(
                     failed_check(home, generation, &key),
-                    chrono::Utc::now().timestamp(),
+                    chrono::Utc::now().timestamp() + wait.unwrap_or(RETRY_AFTER_SECONDS),
                 );
+                if let Some(wait) = wait {
+                    note(
+                        home,
+                        generation,
+                        "auth",
+                        &origin(&command),
+                        &format!(
+                            "{error}; it is signed in again in {} min at the earliest, and sessions start without it until then",
+                            (wait + 59) / 60
+                        ),
+                    );
+                    continue;
+                }
                 // An app only the registry still lists may be long gone; say how to drop it.
                 let unconfigured = if configured_commands.contains(&command) {
                     String::new()
@@ -1195,6 +1256,8 @@ fn confirmed(
     forgive(home, key);
     note(home, generation, "auth", app_id, message);
     if check == Check::Automatic {
+        let now = chrono::Utc::now().timestamp();
+        session_holds(&failed_check(home, generation, key), now);
         return Ok(());
     }
     set_signed_out(home, &app.reference, false)?;
@@ -1281,6 +1344,10 @@ fn authenticate_inner(
     // the app to a new address: the Silicon signs in again. What `si auth remove` signed out never
     // gets here.
     if check == Check::Automatic && !authenticated && grants.contains_key(&key) {
+        sign_in_again(
+            failed_check(home, generation, &key),
+            chrono::Utc::now().timestamp(),
+        )?;
         note(
             home,
             generation,
@@ -2214,6 +2281,55 @@ esac
         check()?;
         assert!(!signed_in()?);
         assert_eq!(mints(home), asked);
+        Ok(())
+    }
+
+    #[test]
+    fn sessions_that_end_at_once_are_signed_in_with_growing_pauses() -> Result<()> {
+        let dir = fixture()?;
+        let home = dir.path();
+        let (apps, connection) = (["write".to_owned()], uuid::Uuid::new_v4());
+        let start_of_a_session = || ensure_all_scoped(home, SID, "fixture-stk", &apps, connection);
+        let end = || save(&home.join("session.json"), &json!({"authenticated":false}));
+        let mine = canonical(home);
+        let pass = |seconds: i64| {
+            for until in FAILED.lock().recover().iter_mut() {
+                if until.0 .0 == mine {
+                    *until.1 -= seconds;
+                }
+            }
+            for last in AGAIN.lock().recover().iter_mut() {
+                if last.0 .0 == mine {
+                    last.1 .1 -= seconds;
+                }
+            }
+        };
+        save(
+            &home.join("session.json"),
+            &json!({"authenticated":true,"id":SID}),
+        )?;
+        start_of_a_session()?;
+        // Five hours with a new session every half minute, and the app's own ends each time.
+        let mut at = Vec::new();
+        for step in 0..600 {
+            end()?;
+            let before = mints(home);
+            start_of_a_session()?;
+            if mints(home) > before {
+                at.push(step / 2);
+            }
+            pass(30);
+        }
+        assert_eq!(at, [0, 1, 3, 7, 15, 31, 63, 123, 183, 243]);
+        // One that holds for ten minutes starts from the beginning.
+        pass(3600);
+        start_of_a_session()?;
+        pass(600);
+        start_of_a_session()?;
+        let before = mints(home);
+        end()?;
+        start_of_a_session()?;
+        assert_eq!(mints(home), before + 1);
         Ok(())
     }
 
