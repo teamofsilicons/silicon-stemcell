@@ -1607,6 +1607,7 @@ fn serve_locked(
     let exit = match start_threads(&app, owns_log) {
         Ok(()) => {
             crate::update::start(&runtime, app.restart.requested.clone());
+            crate::update::keep_updater();
             crate::stdout_line(&format!("silicon interpreter listening on {}", runtime.url));
             accept(&app, server)
         }

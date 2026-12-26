@@ -24,7 +24,7 @@ The Rust program behind the `silicon` and `si` commands. One interpreter runs in
 3. [outbox.rs](outbox.rs) saves each outgoing message before it is sent, and retries failed ones.
 4. [runtime.rs](runtime.rs) delivers the message to the ISI's Omni session. It also runs heartbeats, prompt refreshes and session archiving.
 
-**Staying up.** [service.rs](service.rs) starts the interpreter at login or boot and after a crash. [availability.rs](availability.rs) pauses work without internet or after sleep. [update.rs](update.rs) restarts the interpreter when Silicon Apps has replaced the program and no work is running.
+**Staying up.** [service.rs](service.rs) starts the interpreter at login or boot and after a crash. [availability.rs](availability.rs) pauses work without internet or after sleep. [update.rs](update.rs) restarts the interpreter when Silicon Apps has replaced the program and no work is running. At every start it also makes sure that the updater of Silicon Apps runs.
 
 **Shared parts.** [cli.rs](cli.rs) has all commands. `command()` in [lib.rs](lib.rs) prepares every tool the interpreter starts. [process.rs](process.rs) gives tools a time limit, [failure.rs](failure.rs) writes errors, [redaction.rs](redaction.rs) hides secrets, and [state.rs](state.rs) writes files safely.
 
@@ -52,6 +52,7 @@ A Silicon's settings are in its `silicon.yaml`; the [guide](../docs/GUIDE.md#con
 | `SILICON_INTERPRETER_HOME` | the interpreter's own folder, `~/.silicon-interpreter` by default |
 | `SILICON_NO_SERVICE=1` | do not set up autostart |
 | `SILICON_APPS`, `SILICON_CADDY`, `OMNI_DAEMON` | use these programs instead of the bundled or installed ones |
+| `SILICON_APPS_NO_DAEMON=1` | do not start the updater of Silicon Apps |
 | `SILICON_*_TIMEOUT_SECS` | time limits, listed [in the guide](../docs/GUIDE.md#time-limits) |
 
 The interpreter listens on `127.0.0.1:1823`, or the next lower free port. It calls Accounts, Apps and Ting only through their own commands, so their addresses are set there. The internet check in `availability.rs` has its two addresses in that file.

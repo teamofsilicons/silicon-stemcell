@@ -33,7 +33,7 @@ jobs:
       - name: Check installer and packaging syntax
         run: |
           sh -n install.sh interpreter/build.sh
-          python3 -m py_compile scripts/package-apps.py
+          python3 -m py_compile scripts/package-apps.py scripts/test-installs.py
       - name: Check the log viewer
         run: |
           python3 -m py_compile scripts/logviz/server.py

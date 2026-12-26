@@ -133,11 +133,13 @@ jobs:
           cd dist
           sha256sum silicon-*.tar.gz silicon-*.zip install.sh install.ps1 > SHA256SUMS
           cat > release-notes.md <<'NOTES'
-          Silicon 8.0.8 asks for a unit on every length of time in a .silicon file. The units are s, m, h and d, as in `heartbeat = 5m, "..."` or `on every 2h:`.
+          Silicon 8.0.9 keeps automatic updates working after the computer restarts.
 
-          Every file that works today keeps working. A plain number still counts as minutes, so `5` is still 5 minutes, and `5min` and `30sec` still work. Each now shows a short warning that names the file and line and says what to write instead. A warning never stops a Silicon. There is no unit for months, because they differ in length: `1mo` was always an error, and now it suggests days, such as `30d`.
+          Silicon Apps has a small updater that installs new versions. Until now nothing started it again after a restart of the computer, so a Silicon could stay on an old version for good. Now every start of Silicon makes sure the updater runs, for silicon.yaml and for .silicon files. This happens in the background and never delays a start. If you turned the updater off, it stays off.
 
-          You see the warnings with `silicon check`, and when a Silicon starts. No configuration migration is required from 8.0.x, and silicon.yaml Silicons are unchanged.
+          What to do: run `silicon update` once. That is enough from 7.0.0 or later. If you still have 6.1.0 or older, run the installer of this release first and then `silicon update`, because those versions cannot switch to Silicon Apps by themselves.
+
+          Also fixed: the installers can be run again after `silicon update`; they used to stop with "not managed by this installer" or "unmanaged executable". After `silicon update`, the `silicon-apps` command beside Silicon is now one that gets updates too, and .silicon files work through the old `silicon` command on macOS. No configuration migration is required from 8.0.x.
 
           If you update from 8.0.5 or earlier: since 8.0.6, every signed-in .silicon Silicon streams its public activity to Silicon Stream without any setting, and any signed-in account can watch with the link. It is a few fixed phrases such as "Started working", "Reading a file" and "Finished", and never says which file, what the command was, who it is for, or what was written. To turn it off, add an `app silicon-stream:` block with `activity = off`: https://docs.teamofsilicons.com/settings.
 

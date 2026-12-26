@@ -20,7 +20,7 @@ case ":$PATH:" in *:/usr/sbin:*) ;; *) PATH="$PATH:/usr/sbin" ;; esac
 case ":$PATH:" in *:/sbin:*) ;; *) PATH="$PATH:/sbin" ;; esac
 export PATH
 
-version=${SILICON_VERSION:-v8.0.8}
+version=${SILICON_VERSION:-v8.0.9}
 prefix=${SILICON_PREFIX:-"$HOME/.local/share/silicon"}
 manage_path=false
 if [ -z "${SILICON_PREFIX+x}" ] && [ "${SILICON_NO_PATH:-0}" != 1 ]; then manage_path=true; fi
@@ -51,6 +51,35 @@ case "$system/$(uname -m)" in
     *) fail "supported systems are macOS and Linux on x86-64 or ARM64, not $system/$(uname -m)" ;;
 esac
 
+# Where `silicon update` links a command of $prefix/bin once Silicon is the Silicon Apps
+# package in the home $1.
+package_target() {
+    case "$2" in
+        silicon|si|silicon-apps) printf '%s\n' "$1/.apps/bin/$2" ;;
+        *) printf '%s\n' "$1/.apps/installed/silicon/bin/$2" ;;
+    esac
+}
+
+# Whether $prefix/bin/$1 is a link this installer made.
+bundle_link() {
+    [ -L "$prefix/bin/$1" ] || return 1
+    case "$(readlink "$prefix/bin/$1")" in
+        "../lib/silicon/current/bin/$1"|"$prefix/.apps/bin/$1") return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Link the commands this installer put in $prefix/bin to the package in the home $1, as
+# `silicon update` does, so that none of them stays on the old bundle.
+link_package() {
+    for binary in $commands silicon-apps; do
+        target=$(package_target "$1" "$binary")
+        bundle_link "$binary" && [ -x "$target" ] || continue
+        ln -s "$target" "$prefix/bin/.$binary.$$" && mv -f "$prefix/bin/.$binary.$$" "$prefix/bin/$binary" ||
+            fail "could not link $prefix/bin/$binary to $target (the error is above)"
+    done
+}
+
 # Linux store releases receive their updates from Silicon Apps. Source builds and
 # custom prefixes retain the standalone bundle path below.
 if [ "$system" = Linux ] && [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "${SILICON_PREFIX+x}" ]; then
@@ -70,14 +99,19 @@ if [ "$system" = Linux ] && [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "$
         curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
             --connect-timeout 30 --max-time 120 https://apps.teamofsilicons.com/install.sh \
             -o "$bootstrap/install-apps.sh" || fail 'could not download Silicon Apps installer'
-        sh "$bootstrap/install-apps.sh" --home "$apps_home" --server https://apps.teamofsilicons.com || fail 'could not install Silicon Apps'
+        sh "$bootstrap/install-apps.sh" --home "$apps_home" || fail 'could not install Silicon Apps'
         apps="$apps_home/.apps/bin/silicon-apps"
         rm -rf "$bootstrap"
         trap - 0 HUP INT TERM
     fi
     reference=silicon
     if [ -n "${SILICON_VERSION:-}" ]; then reference="silicon@${version#v}"; fi
-    "$apps" --home "$apps_home" --server https://apps.teamofsilicons.com install "$reference" --yes || fail 'could not install Silicon through Silicon Apps'
+    "$apps" --home "$apps_home" install "$reference" --yes || fail 'could not install Silicon through Silicon Apps'
+    # A bundle from an earlier installer may come first on PATH.
+    if [ -d "$prefix/lib/silicon" ]; then
+        prefix=$(CDPATH= cd -- "$prefix" && pwd -P)
+        link_package "$(CDPATH= cd -- "$apps_home" && pwd -P)"
+    fi
     say "Installed. Add $apps_home/.apps/bin to PATH, then run silicon --help."
     exit 0
 fi
@@ -183,15 +217,29 @@ resolved=$(CDPATH= cd -- "$prefix" && pwd -P) || fail "could not enter SILICON_P
 prefix=$resolved
 [ "$prefix" != / ] || fail 'SILICON_PREFIX must be a dedicated prefix, not /'
 runtime="$prefix/lib/silicon"
+# After `silicon update` this Silicon is the Silicon Apps package in a home, and `silicon`
+# links to HOME/.apps/bin/silicon.
+package_home=
+if [ -d "$runtime" ]; then
+    package_home=$(readlink "$prefix/bin/silicon" 2>/dev/null) || package_home=
+    case "$package_home" in
+        /*/.apps/bin/silicon) package_home=${package_home%/.apps/bin/silicon} ;;
+        *) package_home= ;;
+    esac
+    [ -z "$package_home" ] || [ -d "$package_home/.apps/installed" ] || package_home=
+fi
 mkdir -p "$runtime/releases" "$prefix/bin" || fail "could not create $runtime/releases and $prefix/bin (mkdir's error is above)"
-for binary in $commands; do
+for binary in $commands silicon-apps; do
     link="$prefix/bin/$binary"
     if [ -e "$link" ] || [ -L "$link" ]; then
-        [ -L "$link" ] && [ "$(readlink "$link")" = "../lib/silicon/current/bin/$binary" ] ||
+        bundle_link "$binary" ||
+            { [ -n "$package_home" ] && [ "$(readlink "$link")" = "$(package_target "$package_home" "$binary")" ]; } ||
             fail "$link is not managed by this installer; choose another SILICON_PREFIX
 $(ls -ld "$link" 2>&1)"
     fi
 done
+[ -z "$package_home" ] || [ -z "$source_dir$git_rev" ] ||
+    fail "Silicon in $prefix is the Silicon Apps package in $package_home; choose another SILICON_PREFIX for a source build"
 [ ! -e "$runtime/current" ] || [ -L "$runtime/current" ] || fail "runtime current path is not a managed symlink
 $(ls -ld "$runtime/current" 2>&1)"
 stage=$(mktemp -d "$runtime/.install.XXXXXX") || fail "could not create a staging directory in $runtime (mktemp's error is above)"
@@ -342,6 +390,25 @@ boot=$(boot_id)
 if ! printf '%s\n' "$$" > "$lock/pid"; then
     say "could not record this installer's process in $lock/pid (the error is above); a lock left by a crash is reclaimed after two hours"
 fi
+
+# Silicon Apps verifies its own package and starts the updater for the apps in that home.
+install_silicon_apps() {
+    download https://apps.teamofsilicons.com/install.sh "$stage/install-apps.sh" 'could not download the Silicon Apps installer'
+    run 'could not install Silicon Apps' sh "$stage/install-apps.sh" --home "$1" --no-path --no-startup
+    apps="$1/.apps/bin/silicon-apps"
+    run 'Silicon Apps binary cannot run on this system' "$apps" --version >/dev/null
+}
+
+# It stays the package: only Silicon Apps updates it, and the old bundle stays unused.
+if [ -n "$package_home" ]; then
+    install_silicon_apps "$package_home"
+    reference=silicon
+    if [ -n "${SILICON_VERSION:-}" ]; then reference="silicon@${version#v}"; fi
+    run 'could not update Silicon through Silicon Apps' "$apps" --home "$package_home" install "$reference" --yes
+    link_package "$package_home"
+    say "$("$prefix/bin/silicon" --version) is installed through Silicon Apps in $package_home, which keeps it up to date"
+    exit 0
+fi
 mkdir -p "$stage/payload/bin" "$stage/payload/LICENSES"
 
 if [ -n "$git_rev" ]; then
@@ -477,18 +544,9 @@ run 'Omni daemon binary cannot run on this system' "$stage/payload/bin/omnid" --
 printf '%s\n' "$prefix" > "$stage/payload/PREFIX"
 configure_caddy_port
 
-# The store verifies its own package and owns future CLI updates.
-download https://apps.teamofsilicons.com/install.sh "$stage/install-apps.sh" 'could not download the Silicon Apps installer'
-run 'could not install Silicon Apps' sh "$stage/install-apps.sh" --home "$prefix" --server https://apps.teamofsilicons.com --no-path --no-startup
-apps="$prefix/.apps/bin/silicon-apps"
-run 'Silicon Apps binary cannot run on this system' "$apps" --version >/dev/null
+install_silicon_apps "$prefix"
 link="$prefix/bin/silicon-apps"
-if [ -e "$link" ] || [ -L "$link" ]; then
-    [ -L "$link" ] && [ "$(readlink "$link")" = "$apps" ] || fail "unmanaged executable at $link
-$(ls -ld "$link" 2>&1)"
-    run "could not replace the Silicon Apps link $link" rm "$link"
-fi
-run "could not link $link to Silicon Apps" ln -s "$apps" "$link"
+[ -L "$link" ] || run "could not link $link to Silicon Apps" ln -s "$apps" "$link"
 
 release_name="$version-${stage##*.}"
 run "could not store release $release_name; the active release was not changed" mv "$stage/payload" "$runtime/releases/$release_name"

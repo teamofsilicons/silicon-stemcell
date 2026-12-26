@@ -11,6 +11,7 @@ Last updated: 2026-12-26
 | `check.yml` | every pull request and every merge to `main` | tests, lint and script checks on Linux and macOS |
 | `release.yml` | a pushed `v*` tag, or by hand | builds all platforms and makes a draft release |
 | `windows.yml` | called by `release.yml` | builds and tests the Windows files |
+| `installs.yml` | pull requests that change installing or updating, or by hand | installs old versions, updates and restarts them on Linux and macOS |
 
 ## How a release works
 
@@ -23,6 +24,10 @@ Last updated: 2026-12-26
 
 `package-apps.py` adds two files to the build: `apps.yaml`, which describes the package, and `install-app.sh`. That script links the `si` command, and on Linux it lets Caddy use port 80. Then it calls `silicon-apps validate` and `silicon-apps pack`.
 
+## Testing installs and updates
+
+`test-installs.py` does what people do: it installs a released version, runs `silicon update` or the new installer, and "restarts the computer" by killing everything it started. `installs.yml` builds a package from the branch and runs each case on a machine of its own. The job's summary shows, for every step, the version, where each command points, what Silicon Apps has on its list, and whether its updater runs. It refuses to run anywhere but on GitHub, because it starts and stops background programs.
+
 ## Reading a log
 
 [`logviz`](logviz/README.md) shows a `silicon.log` in the browser, with search and filters. It runs only on your own computer and is not part of a release.
@@ -30,7 +35,7 @@ Last updated: 2026-12-26
 ## Run and test
 
 ```sh
-python3 -m py_compile scripts/package-apps.py
+python3 -m py_compile scripts/package-apps.py scripts/test-installs.py
 sh -n install.sh interpreter/build.sh
 node scripts/logviz/test.mjs
 SILICON_SOURCE_DIR="$PWD" SILICON_PREFIX=/tmp/silicon-build SILICON_APPS_NO_DAEMON=1 sh install.sh

@@ -80,6 +80,9 @@ pub enum Action {
     /// Start the supervisor unless the interpreter runs or was stopped this boot (run by cron).
     #[command(hide = true)]
     Ensure,
+    /// Make sure Silicon Apps's updater runs (run whenever a .silicon file starts).
+    #[command(hide = true)]
+    Updater,
 }
 
 /// `service.json` in the interpreter directory. Unknown fields are ignored, so an older
@@ -272,6 +275,14 @@ pub fn clear_stopped() -> Result<()> {
 
 /// `silicon service ACTION`: human text, or JSON with `--json`.
 pub fn cli(action: Action, json: bool) -> Result<()> {
+    if matches!(action, Action::Updater) {
+        // Its caller logs what this prints, so a failure stays one line.
+        if let Err(error) = crate::update::keep_updater_once() {
+            crate::stderr_line(&error.to_string());
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let tools = System;
     if matches!(action, Action::Ensure) {
         // Before Host::real, which would create the directory again.
@@ -288,6 +299,7 @@ pub fn cli(action: Action, json: bool) -> Result<()> {
         Action::Restart => print_report(&restart(&host, &stop_running_interpreter)?, json),
         Action::Run => run_supervisor(&host),
         Action::Ensure => print_ensured(&ensure(&host)?, json),
+        Action::Updater => unreachable!("handled before the host is read"),
     }
 }
 

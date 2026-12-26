@@ -112,16 +112,19 @@ working with the same <code>silicon</code> command, unchanged.</p>
 
 <h2>Updates</h2>
 <p>Silicon Apps keeps Silicon up to date by itself: its updater checks every minute and installs new releases.
-A running silicon restarts on the new version between messages; its sessions and state are kept.</p>
+A running silicon restarts on the new version between messages; its sessions and state are kept. Every start of
+a silicon makes sure the updater runs, so updates go on after the computer restarts.</p>
+<p>If you installed with the <code>install.sh</code> command on macOS, or with <code>install.ps1</code> on Windows, run
+<code>silicon update</code> once. It hands Silicon over to Silicon Apps, and updates are automatic from then on.</p>
 <table>
 <thead><tr><th>To</th><th>Run</th></tr></thead>
 <tbody>
 <tr><td>Turn automatic updates off</td><td><code>silicon-apps daemon remove</code></td></tr>
-<tr><td>Turn them back on</td><td><code>silicon-apps daemon install</code></td></tr>
-<tr><td>Update once, by hand</td><td><code>silicon-apps update silicon</code></td></tr>
+<tr><td>Turn them back on</td><td><code>silicon-apps daemon start</code></td></tr>
+<tr><td>Update once, by hand</td><td><code>silicon update</code></td></tr>
 </tbody>
 </table>
-<p>Updates stay on until you turn them off. Turning the updater off stops updates for every Silicon app on
+<p>Updates stay on until you turn them off, and then stay off until you turn them on or install an app. Turning the updater off stops updates for every Silicon app on
 the device, not only Silicon.</p>
 </main>
 <script src="assets/docs.js"></script>

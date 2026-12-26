@@ -52,6 +52,17 @@ run 'could not apply Ubuntu updates' apt-get upgrade -y -qq --with-new-pkgs -o D
 run 'could not install Silicon dependencies' apt-get install -y -qq ca-certificates curl libcap2-bin python3 git
 prefix=/home/silicon/.local/share/silicon
 runtime="$prefix/lib/silicon"
+# After `silicon update` Silicon is the Silicon Apps package in /home/silicon. It stays that:
+# Silicon Apps updates it below, and the old bundle stays unused.
+packaged=false
+[ "$(readlink "$prefix/bin/silicon" 2>/dev/null)" != /home/silicon/.apps/bin/silicon ] || packaged=true
+# Where `silicon update` links a command, as in install.sh.
+package_target() {
+    case "$1" in
+        silicon|si) printf '%s\n' "/home/silicon/.apps/bin/$1" ;;
+        *) printf '%s\n' "/home/silicon/.apps/installed/silicon/bin/$1" ;;
+    esac
+}
 mkdir -p "$runtime/releases" "$prefix/bin" /opt/silicon
 release="$runtime/releases/$version-$expected"
 # One installer per prefix, taken, recorded and reclaimed the way install.sh does it, so
@@ -177,7 +188,7 @@ take_lock
 run "could not hand the installer lock $lock to the silicon user" chown silicon:silicon "$lock"
 record_owner
 run "could not hand the installer lock $lock to the silicon user" chown -R silicon:silicon "$lock"
-if [ ! -f "$release/VERSION" ]; then
+if [ "$packaged" = false ] && [ ! -f "$release/VERSION" ]; then
     stage=$(mktemp -d "$runtime/releases/.install.XXXXXX")
     # Validate every entry before extraction, including the fixed inventory from
     # install.sh. Never let an archive symlink redirect a privileged extraction.
@@ -215,16 +226,19 @@ PY
 fi
 for binary in silicon si omnid silicon-omni omni so caddy; do
     path="$prefix/bin/$binary"
-    { [ ! -e "$path" ] && [ ! -L "$path" ]; } || [ "$(readlink "$path")" = "../lib/silicon/current/bin/$binary" ] || fail "unmanaged executable at $path
+    { [ ! -e "$path" ] && [ ! -L "$path" ]; } || [ "$(readlink "$path")" = "../lib/silicon/current/bin/$binary" ] ||
+        { [ "$packaged" = true ] && [ "$(readlink "$path")" = "$(package_target "$binary")" ]; } || fail "unmanaged executable at $path
 $(ls -ld "$path" 2>&1)"
     [ -L "$path" ] || ln -s "../lib/silicon/current/bin/$binary" "$path"
 done
 chown silicon:silicon /home/silicon/.local /home/silicon/.local/share "$prefix" "$prefix/bin" "$prefix/lib" "$runtime" "$runtime/releases"
-next="$runtime/current.new.$$"
-ln -s "releases/$version-$expected" "$next"
-chown -h silicon:silicon "$next"
-run "could not activate Silicon $version; the active release was not changed" mv -fT "$next" "$runtime/current"
-next=
+if [ "$packaged" = false ]; then
+    next="$runtime/current.new.$$"
+    ln -s "releases/$version-$expected" "$next"
+    chown -h silicon:silicon "$next"
+    run "could not activate Silicon $version; the active release was not changed" mv -fT "$next" "$runtime/current"
+    next=
+fi
 release_lock
 trap - EXIT HUP INT TERM
 # The store verifies its own package and owns future CLI updates.
@@ -235,9 +249,16 @@ curl_limits='--connect-timeout 30 --speed-limit 1024 --speed-time 120 --max-time
 run 'could not download the Silicon Apps installer' curl --proto '=https' --tlsv1.2 -fsSL $curl_limits https://apps.teamofsilicons.com/install.sh -o "$bootstrap/install-apps.sh"
 chmod 755 "$bootstrap"
 chmod 644 "$bootstrap/install-apps.sh"
-run 'could not install Silicon Apps in WSL' runuser -u silicon -- env HOME=/home/silicon sh "$bootstrap/install-apps.sh" --home /home/silicon --server https://apps.teamofsilicons.com --no-path --no-startup
+run 'could not install Silicon Apps in WSL' runuser -u silicon -- env HOME=/home/silicon sh "$bootstrap/install-apps.sh" --home /home/silicon --no-path --no-startup
 rm -rf "$bootstrap"
 trap - EXIT HUP INT TERM
+if [ "$packaged" = true ]; then
+    run 'could not update Silicon through Silicon Apps' runuser -u silicon -- env HOME=/home/silicon /home/silicon/.apps/bin/silicon-apps --home /home/silicon install silicon --yes
+    for binary in silicon si omnid silicon-omni omni so caddy; do
+        target=$(package_target "$binary")
+        [ ! -x "$target" ] || ln -sfn "$target" "$prefix/bin/$binary"
+    done
+fi
 for app in iam honeycomb spacestation dm briefcase waveform commit remind hook; do
     path="$prefix/bin/$app"
     if [ -L "$path" ] && [ "$(readlink "$path")" = "../lib/silicon/current/bin/$app" ]; then rm "$path"; fi

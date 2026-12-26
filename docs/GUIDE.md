@@ -1,4 +1,4 @@
-# Silicon 8.0.8: the silicon.yaml guide
+# Silicon 8.0.9: the silicon.yaml guide
 
 > Silicon 8 adds the `.silicon` language, documented at [docs.teamofsilicons.com](https://docs.teamofsilicons.com/). This guide is for `silicon.yaml` files, which keep working unchanged.
 
@@ -40,10 +40,10 @@ silicon-apps install silicon --yes
 For complete setup, the installer below delegates Linux installation to Silicon Apps and uses the complete GitHub bundle on macOS. Windows uses the PowerShell bundle installer. The catalog also supports macOS on x64/ARM64 and Windows x64; the Windows catalog package provisions the same WSL2 runtime on first use. No Rust compiler is required:
 
 ```sh
-curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.8/install.sh | sh
+curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.9/install.sh | sh
 ```
 
-Find platform bundles and checksums on the [v8.0.8 release page](https://github.com/teamofsilicons/silicon-stemcell/releases/tag/v8.0.8). The installer sets up Silicon, Caddy, Omni, and the Silicon Apps CLI. Apps install the latest configured applications independently and retain their own automatic updates.
+Find platform bundles and checksums on the [v8.0.9 release page](https://github.com/teamofsilicons/silicon-stemcell/releases/tag/v8.0.9). The installer sets up Silicon, Caddy, Omni, and the Silicon Apps CLI. Apps install the latest configured applications independently and retain their own automatic updates.
 
 Silicon keeps reusable Starter genes, functions, and ISIs, per-ISI app declarations, native YAML flows, persistent sessions, and durable notification delivery. See the [7.0 migration](#upgrading-to-70) for the identity and configuration changes.
 
@@ -58,7 +58,7 @@ For the default prefix, the installer adds this path once to the startup file fo
 To choose another dedicated prefix, set the variable on the `sh` side of the pipeline:
 
 ```sh
-curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.8/install.sh \
+curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.9/install.sh \
   | SILICON_PREFIX="$HOME/tools/silicon" sh
 ```
 
@@ -68,7 +68,7 @@ The binary installation needs `curl`, `tar`, and a SHA-256 verifier (`sha256sum`
 
 | Command | Bundled component |
 | --- | --- |
-| `silicon`, `si` | Interpreter and internal CLI, 8.0.8 |
+| `silicon`, `si` | Interpreter and internal CLI, 8.0.9 |
 | `omnid`, `silicon-omni`, `omni`, `so` | Omni 0.10.5 pinned to commit `5881a3ac7f889bd7d2d2d48f9371544025c92c91` |
 | `caddy` | Caddy 2.11.4 |
 
@@ -78,7 +78,7 @@ Accounts, permissions, remote service availability, and authenticated inference 
 
 ### Upgrading from 5.x
 
-Prepare these edits in a separate copy of your configuration while 5.x is running. Do not replace its active flow with 6.0 syntax: 5.x does not support `aggregate`, native loops/functions, or `self.error`. Stop the old interpreter before installing 8.0.8 and applying the edited configuration. These changes also apply to older configurations after their account and webhook migrations. The installer preserves YAML and does not translate it.
+Prepare these edits in a separate copy of your configuration while 5.x is running. Do not replace its active flow with 6.0 syntax: 5.x does not support `aggregate`, native loops/functions, or `self.error`. Stop the old interpreter before installing 8.0.9 and applying the edited configuration. These changes also apply to older configurations after their account and webhook migrations. The installer preserves YAML and does not translate it.
 
 1. Replace bare `{error}` in every catch with `{self.error}`. Result and error values are scoped to their `then` or `catch` branch; save a value with `var` when it is needed later.
 2. Review each send that must happen immediately or remain a separate message. Add `aggregate: false` to it; otherwise messages to the same `(isi, session_id)` are joined in order and sent when the flow finishes. An immediate send also flushes earlier queued messages for that destination.
@@ -98,7 +98,7 @@ The local event hostname now follows the account, such as `assistant.si.localhos
 
 ### Ting migration
 
-For configurations from 4.0.x or earlier, before reconnecting on 8.0.8:
+For configurations from 4.0.x or earlier, before reconnecting on 8.0.9:
 
 1. Remove `silicon.webhooks` and `silicon.webhook`. Keep application IDs under `isi.<name>.apps`; legacy `silicon.apps` remains supported. Applications publish notifications through Ting and no longer register separate interpreter webhooks.
 2. Change the flow to read `request.tings`, a list of notification objects with `id`, `type`, `data`, and `metadata`. Other JSON shapes are also accepted, but Ting publishers use the batch envelope. Use native `for` steps or CEL list helpers to process a whole batch; the [first Silicon example](#first-silicon) shows a minimal flow.
@@ -114,7 +114,7 @@ Existing Windows installations should rerun this release's PowerShell installer 
 In PowerShell:
 
 ```powershell
-irm https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.8/install.ps1 | iex
+irm https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.9/install.ps1 | iex
 ```
 
 Windows uses a native launcher and a dedicated WSL2 distribution named `Silicon`, with the same Linux runtime bundle and independent Silicon Apps installation used on Linux. First-time WSL2 setup can require administrator access, hardware virtualization, and a restart; rerun the installer after completing that setup. Ordinary interpreter commands run as the unprivileged Linux user `silicon`.
@@ -909,7 +909,7 @@ Apps that accept configuration expose `APP config set JSON`. The interpreter sen
 
 ## Privacy and local diagnostics
 
-Silicon 8.0.8 sends no telemetry. The interpreter, `silicon` and `si` CLIs, runtime, local dashboard, and documentation website do not upload usage, commands, events, logs, or session history to TOS, Space Station, or another telemetry destination. There is no telemetry client, browser tracker, ingestion endpoint, or setting that enables telemetry.
+Silicon 8.0.9 sends no telemetry. The interpreter, `silicon` and `si` CLIs, runtime, local dashboard, and documentation website do not upload usage, commands, events, logs, or session history to TOS, Space Station, or another telemetry destination. There is no telemetry client, browser tracker, ingestion endpoint, or setting that enables telemetry.
 
 Existing `silicon.space_station` configuration is ignored, and its expressions are never evaluated. Remove that field from old configurations. Old telemetry preferences, table keys, and environment variables cannot enable delivery. Old local telemetry spools are not read or uploaded. Logs and session history remain on your machine. Configured inference providers, Accounts, Apps, and Ting still receive the requests needed to perform their normal work.
 
@@ -1063,7 +1063,15 @@ Expressions that CLI commands such as `silicon compile` evaluate in your termina
 
 ## Updates
 
-Silicon Apps owns package updates. `silicon update` delegates to `silicon-apps update silicon`, then requests an interpreter restart when the installed executable changes. The running interpreter also watches for an executable replacement made by Apps and waits until active work finishes before restarting. Run from a standalone bundle, `silicon update` moves it to the Apps package: `silicon` and `si` in the bundle's `bin` then link to `~/.apps/bin`, and the installer's `omnid`, `silicon-omni`, `omni`, `so` and `caddy` links point at the package's copies, so later package updates reach them. A bundle moved by an earlier release keeps those five on its old runtime until the packaged interpreter starts or `silicon update` next runs, which repoint them; links the installer did not create are left alone.
+Silicon Apps installs updates. Its updater runs in the background, looks for new versions every minute, and replaces the installed package. The running interpreter notices that its program changed and restarts when no work is running.
+
+**Run `silicon update` once on a standalone bundle.** That is what the macOS and Windows installers and a custom `SILICON_PREFIX` give you, and Silicon Apps does not know about it. `silicon update` installs the newest version as a Silicon Apps package in `~/.apps` and points the bundle's commands at it: `silicon`, `si`, `silicon-apps`, `omnid`, `silicon-omni`, `omni`, `so` and `caddy`. Links the installer did not create are left alone. From then on updates are automatic. Later, `silicon update` just installs the newest version at once. Running the installer again also works: it updates the package and never goes back to the bundle.
+
+**The updater runs whenever Silicon runs.** A restart of the computer stops it, so every start of the interpreter, and of a `.silicon` file, starts it again if needed. That happens in the background and never delays the start. It also puts Silicon Apps on its own list of installed apps, so that Silicon Apps is updated too. If it fails twice, for example without internet, one line in the log says why, and Silicon keeps trying.
+
+**Turning updates off.** `silicon-apps daemon stop` or `silicon-apps daemon remove` turns the updater off, and Silicon then leaves it off; `silicon-apps daemon start` turns it on again. Installing an app, which includes `silicon update`, also turns it on. With `SILICON_APPS_NO_DAEMON=1` in its environment, Silicon never starts the updater. Silicon does not add the updater to your login items: `silicon-apps daemon install` does that, for one home per computer user.
+
+**From 6.1.0 or older,** `silicon update` installs a bundle without Silicon Apps, which cannot update itself again. Run the installer of the newest version once, then `silicon update` once.
 
 The restart closes admission, stops owned children, and restores saved connections and durable sessions with the installed version. Continuous work can postpone that restart. YAML files, memories, workspaces, archives, and account sessions are outside the release payload and remain in place.
 
@@ -1109,6 +1117,8 @@ Start with the complete error. It already contains the failing command's exit st
 | `silicon stop` did not stop it | `silicon stop --force` ends an orderly stop that is stuck. To keep it from starting at the next login or boot, run `silicon service uninstall`. |
 | A tool failed with `silicon: stopped after …` | It reached its [time limit](#time-limits). Fix what hangs, or raise the limit with the matching `SILICON_*_TIMEOUT_SECS`. |
 | Another server answers port 80 | Routing stays down until that server stops; the error quotes what answered. |
+| Silicon is not updated automatically | Run `silicon update` once; a standalone bundle needs it. Then look for `automatic updates may not` in the log, and check the updater with `silicon-apps daemon status`. |
+| `silicon update` says Silicon Apps is missing | The bundle came from 6.1.0 or older. Run the installer of the newest version, then `silicon update`. |
 | Automatic update did not restart yet | Inspect update logs and active work. Restart waits until the interpreter can safely stop admitting work, and a failed check of the new release keeps the current one. |
 | Automatic update needs Linux privileges | The installer exited 77. Run `silicon update` in a terminal as a user who can use `sudo` so a changed Caddy binary can receive port 80 capability (on Windows, rerun the Windows installer). |
 
@@ -1141,7 +1151,7 @@ Use `SILICON_APPS` to select a particular Apps executable. Use a dedicated Silic
 
 ### Contract versions
 
-| Consumer or dependency | Silicon 8.0.8 contract |
+| Consumer or dependency | Silicon 8.0.9 contract |
 | --- | --- |
 | Configuration | Complete `si:handle` identity and bare app IDs; see [7.0 migration](#upgrading-to-70). |
 | Application discovery | `APP accounts --json` with matching bare `app_id`. |

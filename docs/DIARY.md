@@ -1,5 +1,21 @@
 # Implementation diary
 
+### 8.0.9 — The updater comes back
+
+Silicon Apps's updater (`silicon-apps daemon run`) installs new versions of Silicon. The installers start it without a login entry, so it was gone after the first restart of the computer, and nothing brought it back.
+
+- **Every start starts it.** `keep_updater` in `update.rs` looks at two Apps homes: the one Silicon itself is installed in, and the one of the `silicon-apps` it uses. In each it runs `silicon-apps daemon start`, which does nothing when the updater runs. `silicon serve` does this on its own thread. A `.silicon` file does the same through the hidden command `silicon service updater`, so there is one implementation. Source builds have no such home and do nothing.
+- **A person's choice stays.** With `SILICON_APPS_NO_DAEMON` set, or a `daemon-stop` file in the home (what `silicon-apps daemon stop` and `daemon remove` leave), it is not started. `daemon install` is never used: there is one login entry per computer user, and it is theirs.
+- **Silicon Apps updates itself.** Its updater replaces only what is on the home's list of installed apps, and `silicon-apps` was often not on it. When it is missing, `silicon-apps install silicon-apps` adds it, before the updater starts, so the updater runs as the new program.
+- **Failures.** Offline, the updater still starts from the program at hand. The rest is tried again after 30 seconds, doubling to an hour. The second failure writes one line to the log; the first is often only a network that is not up yet right after login.
+- **After `silicon update`.** `<prefix>/bin/silicon-apps` kept pointing at the old bundle's copy, which nothing updated. It now moves to `~/.apps/bin` with the other commands, and a start repairs a bundle that moved earlier.
+- **Installers.** `install.sh` and `windows/provision.sh` accept a bundle that `silicon update` moved, and update the package instead of the bundle. A link that neither made is still refused. They no longer pass `--server` to Silicon Apps, which knows its own address.
+- **.silicon files on a moved bundle.** `<prefix>/bin/silicon` is then a link to a link, and the interpreter was looked for after only the first one. On macOS this meant that no `.silicon` file started through that command. All links are followed now.
+
+Not solved: on Linux, an updater that a service started belongs to that service, so stopping the service stops it until the next start.
+
+`scripts/test-installs.py` tests this on GitHub's machines with real releases: updates from 6.1.0 to 8.0.8, the installers run again, and restarts with and without a network.
+
 ### 8.0.8 — Times are written with a unit
 
 The units of time in `.silicon` files are `s`, `m`, `h` and `d`, and nothing longer. Every file that works today keeps working. `silicon check`, `connect` and `run` now show a warning, with the file and line, for the older ways to write a time:
