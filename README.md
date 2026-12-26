@@ -24,16 +24,16 @@ silicon-apps install silicon --yes
 For complete setup on macOS and Linux (including Silicon Apps):
 
 ```sh
-curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.9/install.sh | sh
+curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/latest/download/install.sh | sh
 ```
 
 Windows PowerShell:
 
 ```powershell
-irm https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.9/install.ps1 | iex
+irm https://github.com/teamofsilicons/silicon-stemcell/releases/latest/download/install.ps1 | iex
 ```
 
-[Release notes and checksums](https://github.com/teamofsilicons/silicon-stemcell/releases/tag/v8.0.9). The catalog supports Linux and macOS on x64/ARM64 and Windows x64. Complete bundle installers are also available. Windows uses WSL2; first setup may require administrator access and a restart. Windows ARM64 remains a preview.
+[Release notes and checksums](https://github.com/teamofsilicons/silicon-stemcell/releases/latest). The catalog supports Linux and macOS on x64/ARM64 and Windows x64. Complete bundle installers are also available. Windows uses WSL2; first setup may require administrator access and a restart. Windows ARM64 remains a preview.
 
 **Upgrading to 8.0:** nothing to change. Existing `silicon.yaml` Silicons run as before; Omni stays at 0.10.5 for them, and Omni 2 is installed beside it the first time a `.silicon` file is connected.
 

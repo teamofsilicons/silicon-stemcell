@@ -40,10 +40,10 @@ silicon-apps install silicon --yes
 For complete setup, the installer below delegates Linux installation to Silicon Apps and uses the complete GitHub bundle on macOS. Windows uses the PowerShell bundle installer. The catalog also supports macOS on x64/ARM64 and Windows x64; the Windows catalog package provisions the same WSL2 runtime on first use. No Rust compiler is required:
 
 ```sh
-curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.9/install.sh | sh
+curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/latest/download/install.sh | sh
 ```
 
-Find platform bundles and checksums on the [v8.0.9 release page](https://github.com/teamofsilicons/silicon-stemcell/releases/tag/v8.0.9). The installer sets up Silicon, Caddy, Omni, and the Silicon Apps CLI. Apps install the latest configured applications independently and retain their own automatic updates.
+Find platform bundles and checksums on the [newest release's page](https://github.com/teamofsilicons/silicon-stemcell/releases/latest). The installer sets up Silicon, Caddy, Omni, and the Silicon Apps CLI. Apps install the latest configured applications independently and retain their own automatic updates.
 
 Silicon keeps reusable Starter genes, functions, and ISIs, per-ISI app declarations, native YAML flows, persistent sessions, and durable notification delivery. See the [7.0 migration](#upgrading-to-70) for the identity and configuration changes.
 
@@ -58,7 +58,7 @@ For the default prefix, the installer adds this path once to the startup file fo
 To choose another dedicated prefix, set the variable on the `sh` side of the pipeline:
 
 ```sh
-curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.9/install.sh \
+curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/latest/download/install.sh \
   | SILICON_PREFIX="$HOME/tools/silicon" sh
 ```
 
@@ -114,7 +114,7 @@ Existing Windows installations should run this release's PowerShell installer on
 In PowerShell:
 
 ```powershell
-irm https://github.com/teamofsilicons/silicon-stemcell/releases/download/v8.0.9/install.ps1 | iex
+irm https://github.com/teamofsilicons/silicon-stemcell/releases/latest/download/install.ps1 | iex
 ```
 
 Windows uses a native launcher and a dedicated WSL2 distribution named `Silicon`, with the same Linux runtime bundle and independent Silicon Apps installation used on Linux. First-time WSL2 setup can require administrator access, hardware virtualization, and a restart; rerun the installer after completing that setup. Ordinary interpreter commands run as the unprivileged Linux user `silicon`.

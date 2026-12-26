@@ -1,20 +1,10 @@
 name: Test installs and updates
 
 # Installs released versions, updates them to this checkout and restarts them, on machines
-# that are thrown away. scripts/test-installs.py has the cases.
+# that are thrown away. scripts/test-installs.py has the cases. Started by hand, because it
+# takes 27 machines: run it before a release, and when installing or updating changes.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - install.sh
-      - windows/provision.sh
-      - windows/test-updates.sh
-      - scripts/package-apps.py
-      - scripts/test-installs.py
-      - src/update.rs
-      - src/main.rs
-      - interpreter/silicon/service.py
-      - .github/workflows/installs.yml
 
 permissions:
   contents: read

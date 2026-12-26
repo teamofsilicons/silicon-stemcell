@@ -11,7 +11,7 @@ Last updated: 2026-12-26
 | `check.yml` | every pull request and every merge to `main` | tests, lint and script checks on Linux and macOS |
 | `release.yml` | a pushed `v*` tag, or by hand | builds all platforms and makes a draft release |
 | `windows.yml` | called by `release.yml` | builds and tests the Windows files |
-| `installs.yml` | pull requests that change installing or updating, or by hand | installs old versions, updates and restarts them on Linux and macOS |
+| `installs.yml` | by hand, before a release and when installing or updating changes | installs old versions, updates and restarts them on Linux and macOS |
 
 ## How a release works
 
