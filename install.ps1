@@ -1,5 +1,5 @@
 param(
-    [string]$Version = 'v8.0.9',
+    [string]$Version = 'v8.1.0',
     [string]$Prefix = (Join-Path $env:LOCALAPPDATA 'Silicon'),
     [string]$PayloadRoot,
     [switch]$NoPath,
@@ -170,7 +170,10 @@ try {
     $linuxPowerShell = & $wsl --distribution Silicon --user root --exec wslpath -u $windowsPowerShell
     if ($LASTEXITCODE -ne 0) { throw "Could not locate the Windows browser bridge: wslpath -u $windowsPowerShell exited $($LASTEXITCODE) and printed:`n$(Format-Said $linuxPowerShell)" }
     $linuxPowerShell = "$linuxPowerShell".Trim()
+    # Only the address somebody chose; provision.sh checks it.
+    $env:WSLENV = 'SILICON_APPS_BACKEND_URL'
     & $wsl --distribution Silicon --user root --exec sh "$linuxPayload/provision.sh" $linuxPayload $runtimeHash $Version $linuxPowerShell (Join-Path $PayloadRoot 'open-url.ps1') $serviceMode $taskName
+    $env:WSLENV = ''
     if ($LASTEXITCODE -ne 0) { throw "Silicon WSL provisioning failed: provision.sh exited $($LASTEXITCODE) (its output is above). Existing projects were not moved." }
     $activated = $true
     if ($createdDistro) {

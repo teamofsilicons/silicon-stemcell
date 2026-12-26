@@ -1,4 +1,4 @@
-use crate::server;
+use crate::{endpoints, server};
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
@@ -18,18 +18,28 @@ use std::{
     time::Duration,
 };
 
+fn after_help() -> String {
+    format!("For .silicon files:\n  silicon init NAME            make NAME/ with a starting silicon\n  silicon connect FILE.silicon sign in, pick a model, and keep it running as a service\n  silicon run FILE.silicon     the same without questions (--foreground: in this terminal)\n  silicon check FILE.silicon   find mistakes without running\n  silicon models FILE.silicon  the models it uses on this device\n  silicon service status FILE.silicon\n                               how its service is doing (service uninstall: stop and remove it;\n                               service install: move a silicon that something else runs)\nDocs: {}", endpoints::page("docs"))
+}
+
 #[derive(Parser)]
 #[command(
     name = "silicon",
     version,
     about = "Silicon interpreter: connect a silicon.yaml or a .silicon file and run its internal silicons",
-    after_help = "For .silicon files:\n  silicon init NAME            make NAME/ with a starting silicon\n  silicon connect FILE.silicon sign in, pick a model, and keep it running as a service\n  silicon run FILE.silicon     the same without questions (--foreground: in this terminal)\n  silicon check FILE.silicon   find mistakes without running\n  silicon models FILE.silicon  the models it uses on this device\n  silicon service status FILE.silicon\n                               how its service is doing (service uninstall: stop and remove it;\n                               service install: move a silicon that something else runs)\nDocs: https://docs.teamofsilicons.com",
+    after_help = after_help(),
     propagate_version = true
 )]
 struct SiliconCli {
     /// Print machine-readable results.
     #[arg(long, global = true)]
     json: bool,
+    /// Use another company's Silicon Accounts. Also SILICON_ACCOUNTS_BACKEND_URL, or accounts_backend_url in silicon.yaml.
+    #[arg(long, global = true, value_name = "URL")]
+    accounts_backend_url: Option<String>,
+    /// Use another company's Silicon Apps. Also SILICON_APPS_BACKEND_URL, or apps_backend_url in silicon.yaml.
+    #[arg(long, global = true, value_name = "URL")]
+    apps_backend_url: Option<String>,
     #[command(subcommand)]
     command: Option<SiliconCommand>,
 }
@@ -296,9 +306,19 @@ enum SessionCommand {
 
 pub fn silicon() -> Result<()> {
     let cli = SiliconCli::parse();
+    let flag = |name: &str, url: &Option<String>| {
+        url.as_deref()
+            .map(|url| endpoints::address(url).with_context(|| format!("{name} cannot be used")))
+            .transpose()
+    };
+    endpoints::Backends {
+        accounts: flag("--accounts-backend-url", &cli.accounts_backend_url)?,
+        apps: flag("--apps-backend-url", &cli.apps_backend_url)?,
+    }
+    .replace_env();
     match cli.command.unwrap_or(SiliconCommand::Ls { pattern: None }) {
         SiliconCommand::Accounts => print_json(
-            &json!({"app_id":"silicon","docs_url":"https://docs.teamofsilicons.com","repository":"https://github.com/teamofsilicons/silicon-stemcell"}),
+            &json!({"app_id":"silicon","docs_url":endpoints::page("docs"),"repository":"https://github.com/teamofsilicons/silicon-stemcell"}),
         )?,
         SiliconCommand::Login {
             command: LoginCommand::Status,
@@ -323,7 +343,7 @@ pub fn silicon() -> Result<()> {
             let value = if cli.json {
                 let cfg = server::compile(yaml)?;
                 supervise(&cfg);
-                server::call(&server::daemon(true)?, "connect", json!({"yaml":cfg.path}))?
+                server::request_connect(&cfg.path, false)?
             } else {
                 crate::progress::connect(yaml)?
             };
@@ -509,7 +529,7 @@ pub fn silicon() -> Result<()> {
         SiliconCommand::Info => {
             print_json(&json!({"version":env!("CARGO_PKG_VERSION"),"protocol":1,
             "source":"https://github.com/teamofsilicons/silicon-stemcell",
-            "docs":"https://docs.teamofsilicons.com", "rust_package":"silicon",
+            "docs":endpoints::page("docs"), "rust_package":"silicon",
             "dependencies":["silicon-omni","silicon-accounts","ting","silicon-apps","caddy"],
             "bugs":"https://github.com/teamofsilicons/silicon-stemcell/issues"}))?
         }

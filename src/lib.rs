@@ -3,6 +3,7 @@ pub mod auth;
 mod availability;
 pub mod cli;
 pub mod config;
+pub mod endpoints;
 pub mod eval;
 pub(crate) mod failure;
 pub mod flow;
@@ -246,6 +247,7 @@ pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>, home: &Path) -> std:
         .env_remove("SILICON_IAM_HOME")
         .env_remove("SILICON_ORG")
         .env_remove("SPACE_STATION_ORG");
+    endpoints::apply(&mut command, home);
     let bin = home.join(".silicon/bin");
     match std::env::join_paths(
         std::iter::once(bin.clone())

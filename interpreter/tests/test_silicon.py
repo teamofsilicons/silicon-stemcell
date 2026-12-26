@@ -826,7 +826,7 @@ class Stream(Case):
         rt.log_fn = seen.append
         apps.start_stream(rt, ["unused"], tempfile.mkdtemp(prefix="silicon-home-"), ["c:ana", "si:bob"])
         self.addCleanup(lambda: [p.kill() for p in rt.children])
-        self.assertEqual(rt.stream_url, apps.WATCH + "r-1")
+        self.assertEqual(rt.stream_url, "https://stream.teamofsilicons.com/streams/r-1")
         rt.log("helper:main <- hello", kind="send")
         rt.sessions["helper:main"] = {"omni": "sid-7"}
         rt.omni.on_event("sid-7", {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hi" * 9000}})
@@ -941,7 +941,8 @@ class Stream(Case):
             self.assertTrue(any("activity = off" in e for e in self.errors(self.inline(f'id = "si:t"\napp silicon-stream:\n    {wrong}\n'))), wrong)
 
 
-# Stands in for silicon-accounts and for every app: what is named in the file "down" beside it answers 502.
+# Stands in for silicon-accounts and for every app: what is named in the file "down" beside it answers 502, and what has
+# a file "out-NAME" is signed out.
 FAKE_ACCOUNTS = '''import json, os, sys, time
 here, name, args = os.path.dirname(sys.argv[0]), os.path.basename(sys.argv[0]), sys.argv[1:]
 args = args[2:] if args[0] == "--home" else args
@@ -953,8 +954,18 @@ if name in down or name + ":wrong" in down:
     print(json.dumps({"error": {"code": "invalid_credentials", "message": "That is not the key."} if wrong else
                       {"code": "http_502", "message": "the service answered 502"}}))
     sys.exit(1)
+out = lambda name: os.path.join(here, "out-" + name)
+if "--stk-stdin" in args or "--slt-stdin" in args:
+    if os.path.exists(out(name)):
+        os.remove(out(name))
+elif os.path.exists(out(name)):
+    if "--app" in args and "--silicon" not in args:         # what silicon-accounts 0.9.0 does then
+        open(os.path.join(here, "calls"), "a").write("a browser opened for a person\\n")
+    print(json.dumps({"authenticated": False}))
+    sys.exit(0 if "status" in args else 1)
 if args[:1] == ["inbox"]:
-    print(json.dumps({"type": "message", "event_id": "e1", "message": {"sender": {"id": "c:ada", "uuid": "u-ada"}, "message": "hi"}}), flush=True)
+    nth = sum(line.startswith("dm inbox") for line in open(os.path.join(here, "calls")))
+    print(json.dumps({"type": "message", "event_id": f"e{nth}", "message": {"sender": {"id": "c:ada", "uuid": "u-ada"}, "message": "hi"}}), flush=True)
     time.sleep(600)
 elif "--app" in args:
     print("a-short-lived-token")
@@ -1030,12 +1041,62 @@ class SignIn(Case):
             "[warning] could not sign in to ting: the service answered 502",
             "[start] signed in as si:t; apps: dm", "[start] signed in as si:t; apps: dm, ting"])   # each reason once
 
+    def test_it_goes_on_by_itself_when_an_update_signs_it_out(self):
+        """Version 0.9.0 of silicon-accounts and 0.21.0 of dm know the new addresses, and nobody is signed in there yet.
+        The dm that still runs only knows the old one, and asks there forever."""
+        import functools
+        from unittest import mock
+        from silicon import apps
+        self.device()
+        quick = [mock.patch.object(apps, "watch_dm", functools.partial(apps.watch_dm, retry=0.05))]
+        if hasattr(apps, "end_when_replaced"):
+            quick.append(mock.patch.object(apps, "end_when_replaced", functools.partial(apps.end_when_replaced, every=0.05)))
+        for patch in quick:
+            patch.start()
+            self.addCleanup(patch.stop)
+        rt = self.silicon()
+        rt.signed_in = apps.connect(rt, "stk")
+        self.until(lambda: len(self.got) == 1)
+        self.assertEqual(self.calls("silicon-accounts login --silicon"), [])       # it was signed in all along
+        for name in ("silicon-accounts", "dm"):                                    # what Silicon Apps' updater does
+            with open(os.path.join(self.bin, "out-" + name), "w"):
+                pass
+            program = os.path.join(self.bin, name)
+            with open(program) as old, open(program + ".new", "w") as new:
+                new.write(old.read())
+            os.chmod(program + ".new", 0o755)
+            os.replace(program + ".new", program)
+        self.until(lambda: len(self.got) >= 2)                                     # and DMs arrive again
+        self.assertEqual(len(self.calls("silicon-accounts login --silicon")), 1)
+        self.assertEqual(len(self.calls("dm login --slt-stdin")), 1)
+        self.assertEqual(len(self.calls("dm inbox")), 2)
+        self.assertEqual(self.calls("a browser"), [])
+        self.assertEqual([line for line in self.said if "error" in line], [])
+
+    def test_an_app_never_works_as_somebody_else(self):
+        from unittest import mock
+        from silicon import apps
+        rt = self.silicon()
+        for after, fine in (({"authenticated": True, "id": "si:t"}, True), ({"authenticated": True, "id": "7e3b-uuid"}, True),
+                            ({"authenticated": True, "id": "c:ada"}, False), ({"authenticated": False}, False)):
+            states, ran = [{"authenticated": False}, after], []
+
+            def run(cmd, home, stdin=None):
+                ran.append(cmd)
+                return True, states.pop(0) if "status" in cmd else {}, "slt"
+            with mock.patch.object(apps, "_run", run):
+                self.assertEqual(bool(apps._sign_in(rt, "/bin/dm", "dm", ["silicon-accounts"], "/tmp")), fine, after)
+            self.assertEqual(ran[1], ["silicon-accounts", "login", "--app", "dm", "--silicon", "si:t", "--quiet"])
+        self.assertEqual(self.said, ["[warning] could not sign in to dm: it is signed in as c:ada, not as si:t",
+                                     "[warning] could not sign in to dm: it is signed in as nobody, not as si:t"])
+
     def test_a_wrong_token_is_not_tried_again(self):
         from silicon import apps
         self.device("silicon-accounts:wrong")
         rt = self.silicon()
         self.assertEqual(apps.connect(rt, "stk"), [])
         time.sleep(0.5)
+        self.assertFalse(rt.account())                                             # an app that needs it doesn't ask either
         self.assertEqual(len(self.calls("silicon-accounts login --silicon")), 1)
         self.assertEqual(self.said, ["[error] could not sign in to Silicon Accounts as si:t: That is not the key. "
                                      "Correct the token, then start this silicon again."])
@@ -1058,6 +1119,111 @@ class SignIn(Case):
         self.assertLessEqual(first[0], 5)
         self.assertTrue(all(225 <= p <= 300 for p in first[6:]), first)
         self.assertGreater(len({round(p) for p in first[6:] + second[6:]}), 15)    # not all at the same second
+
+
+class Endpoints(Case):
+    ACME = "https://backend.accounts.acme.example"
+
+    def setUp(self):
+        from unittest import mock
+        from silicon import endpoints
+        names = list(endpoints.SETTINGS.values())
+        env = mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k not in names}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(endpoints._from_file.clear)
+
+    def test_only_https_or_this_computer_may_get_credentials(self):
+        from silicon.endpoints import address
+        for good in (self.ACME, "https://acme.example:8443/accounts/", "http://localhost:4000", "http://127.0.0.1", "http://[::1]:4000"):
+            self.assertEqual(address(good), good.rstrip("/"))
+        for bad in ("", "acme.example", "http://acme.example", "http://localhost.acme.example", "https://me:secret@acme.example",
+                    "https://acme.example?x=1", "https://acme.example/#x", "https://a b", "ftp://acme.example", "https://",
+                    "https://acme.example:x"):
+            self.assertRaises(SiliconError, address, bad)
+        self.assertEqual(self.errors(self.inline(f'id = "si:t"\naccounts_backend_url = "{self.ACME}"\n')), [])
+        self.assertTrue(any("must start with https" in e for e in
+                            self.errors(self.inline('id = "si:t"\napps_backend_url = "http://acme.example"\n'))))
+
+    def test_a_flag_beats_the_environment_which_beats_the_file(self):
+        from silicon import __main__ as cli, endpoints
+        name = endpoints.ACCOUNTS_VAR
+        file = {"accounts_backend_url": "https://file.example"}
+        endpoints.use({})
+        self.assertNotIn(name, os.environ)                      # nobody chose: silicon-accounts decides, as before
+        endpoints.use(file)
+        self.assertEqual(os.environ[name], "https://file.example")
+        self.assertEqual(endpoints.carried(), {})               # a service reads the file itself
+        endpoints.forget()
+        os.environ[name] = "https://environment.example/"
+        endpoints.use(file)
+        self.assertEqual(os.environ[name], "https://environment.example")
+        seen, real = [], cli.svc.service
+        cli.svc.service = lambda action, file, state=None: seen.append(endpoints.carried()) or 0
+        self.addCleanup(setattr, cli.svc, "service", real)
+        cli.main(["service", "status", "x.silicon", "--accounts-backend-url", self.ACME])
+        cli.main(["--apps-backend-url", "https://apps.example", "service", "status", "x.silicon"])
+        self.assertEqual(seen[0], {name: self.ACME})
+        self.assertEqual(seen[1]["SILICON_APPS_BACKEND_URL"], "https://apps.example")
+        self.assertEqual(cli.main(["service", "status", "x.silicon", "--accounts-backend-url", "http://acme.example"]), 1)
+        self.assertEqual(len(seen), 2)
+
+    def test_pages_move_by_themselves(self):
+        from silicon import apps, endpoints
+        self.assertEqual(apps.watch("r-1"), "https://stream.teamofsilicons.com/streams/r-1")
+        os.environ["SILICON_STREAM_URL"] = "https://stream.acme.example/"
+        self.assertEqual(apps.watch("r-1"), "https://stream.acme.example/streams/r-1")
+        self.assertIn("SILICON_STREAM_URL", endpoints.carried())
+        os.environ["SILICON_STREAM_URL"] = "javascript:alert(1)"
+        self.assertEqual(endpoints.page("stream"), "https://stream.teamofsilicons.com")
+
+    def test_a_token_only_goes_to_the_accounts_that_accepted_it(self):
+        from unittest import mock
+        from silicon import apps, endpoints
+        rt, sent, homes = self.inline('id = "si:t"\n'), [], {}
+        chosen, ours = lambda: os.environ.get(endpoints.ACCOUNTS_VAR), {"accounts_backend_url": endpoints.ACCOUNTS_BACKEND}
+        tool = lambda: {"accounts_backend_url": chosen()} if chosen() else ours
+
+        def run(cmd, home, stdin=None):
+            if "accounts" in cmd:
+                return True, tool(), ""
+            if "--stk-stdin" in cmd:
+                sent.append((stdin.strip(), chosen()))
+                homes[home] = stdin != "refused\n"
+                return homes[home], {}, ""
+            return True, {"authenticated": homes.get(home, False), "id": "si:t"}, ""
+
+        def start(token, address=None):
+            os.environ.pop(endpoints.ACCOUNTS_VAR, None)
+            endpoints.use({"accounts_backend_url": address})
+            with mock.patch.object(apps, "_run", run), mock.patch.object(apps.threading, "Thread"):
+                apps.connect(rt, token)
+            return os.path.basename(rt.app_home)
+
+        self.assertEqual(start("ours"), "home")
+        start("ours", self.ACME)
+        self.assertEqual(sent, [("ours", None)])                # never sent to acme
+        said = [line for kind, line in rt.trace if kind == "error"]
+        self.assertIn("was not sent there", said[-1])
+        self.assertNotIn("ours", "".join(said))
+        start("refused", "https://typing-mistake.example")
+        self.assertRegex(start("theirs", self.ACME), r"^home-[0-9a-f]{8}$")   # its own sign-ins, beside ours
+        homes.clear()                                           # every session ended
+        start("ours", endpoints.ACCOUNTS_BACKEND)               # our own address, written out: the same Accounts
+        start("theirs")
+        self.assertEqual([token for token, _ in sent], ["ours", "refused", "theirs", "ours"])
+        with open(os.path.join(rt.state_dir, "accounts.json")) as f:
+            kept = f.read()
+        self.assertNotIn("ours", kept)
+        self.assertNotIn("typing-mistake", kept)
+        homes.clear()
+        for tool in (lambda: {}, lambda: ours):                 # an older silicon-accounts that ignores the choice
+            start("theirs", self.ACME)
+            self.assertIn("Update it", [line for kind, line in rt.trace if kind == "error"][-1])
+        self.assertEqual(len(sent), 4)
+        tool = lambda: {}                                       # without a choice an older one signs in as before
+        start("new")
+        self.assertEqual(sent[4:], [("new", None)])
 
 
 class Boilerplate(Case):

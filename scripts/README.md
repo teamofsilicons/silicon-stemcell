@@ -54,7 +54,7 @@ These variables change what `install.sh` does:
 | `SILICON_VERSION` | install this version |
 | `SILICON_APPS_NO_DAEMON=1` | read by Silicon Apps: do not start its updater, for build machines |
 
-`install.sh` downloads releases from GitHub and the Silicon Apps installer from `apps.teamofsilicons.com`. The workflows use only GitHub's own short-lived token. No signing keys or passwords are kept in this repo.
+`install.sh` downloads releases from GitHub and the Silicon Apps installer from `backend.apps.teamofsilicons.com`. `SILICON_APPS_BACKEND_URL` changes that. The workflows use only GitHub's own short-lived token. No signing keys or passwords are kept in this repo.
 
 ## Where data is kept
 

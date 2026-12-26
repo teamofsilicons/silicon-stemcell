@@ -4,14 +4,14 @@ silicon's activity to Silicon Stream: a few fixed words for everyone, and all of
 Draft: until apps publish a manifest, an app is a command on PATH that takes `login --slt-stdin`,
 `login status --json` and keeps its sign-in under $SILICON_HOME. Only dm's incoming messages are read.
 """
-import atexit, datetime, json, os, queue, random, re, shutil, subprocess, threading, time
+import atexit, datetime, hashlib, json, os, queue, random, re, shutil, subprocess, threading, time
 
+from . import endpoints
 from .omni import _apps_bin
 
 ACCOUNTS = shutil.which("silicon-accounts") or os.path.expanduser("~/.apps/bin/silicon-accounts")
 STREAM = "silicon-stream"
 LISTENING = threading.Lock()                                 # held while a stream adds itself to omni's events
-WATCH = "https://stream.teamofsilicons.com/streams/"
 
 # All that everyone may see. Always one of these phrases, never text from the event: it can hold names, paths and secrets.
 DOING = {"prompt": "Started working", "agent_thought_chunk": "Thinking", "agent_message_chunk": "Writing",
@@ -66,29 +66,58 @@ def connect(rt, token):
     """Signs the silicon in, to Silicon Accounts and to its apps, and starts what needs that. The token (STK) goes in on
     stdin, never in arguments or logs. Returns the apps that are signed in. What can't sign in now, because a server is
     down or there is no network, is tried again in the background until it can, and joins that list then."""
-    home = os.path.join(rt.state_dir, "home")
+    home = os.path.join(rt.state_dir, endpoints.sign_ins())
     os.makedirs(home, mode=0o700, exist_ok=True)
     rt.app_home = home                                         # even before it is signed in: its apps must never act as
     accounts = [ACCOUNTS, "--home", home]                      # whoever else is signed in on this device
     viewers = [str(v) for v in rt.as_list(rt.main.env.get("stream"))]
     signed_in, said, public = [], set(), STREAM not in rt.app_settings   # its only setting is `activity = off` (runtime checks)
+    hopeless, turn = False, threading.Lock()                   # whether trying again is no use; one sign-in at a time
 
     def log(line, kind):                                       # a reason is written once, not at every try
         if line not in said:
             said.add(line)
             rt.log(line, kind=kind)
 
+    def account():
+        """Signs the silicon itself in, if it isn't. Whether it is signed in now."""
+        nonlocal hopeless
+        with turn:
+            if hopeless:                                       # Accounts locks out whoever keeps sending a wrong token
+                return False
+            _, me, _ = _run(accounts + ["login", "status", "--json"], home)
+            signed = me.get("authenticated") and me.get("id") == rt.id
+            # A token goes only to the chosen Accounts, and back only to the one that accepted it. `at` is where this
+            # command would send it; one from before backends had their own addresses does not say.
+            chosen = os.environ.get(endpoints.ACCOUNTS_VAR)
+            at = _run(accounts + ["accounts", "--json"], home)[1].get("accounts_backend_url")
+            issuers, key = rt._read("accounts.json"), hashlib.sha256(token.encode()).hexdigest()[:16]
+            if not signed:
+                if (chosen or key in issuers) and not endpoints.same_accounts(at, chosen or at or issuers[key]):
+                    log(f"not signed in: this silicon uses the Silicon Accounts at {chosen or issuers[key]}, but silicon-accounts "
+                        f"names {at or 'no address'}. The token was not sent. Update it: silicon-apps update silicon-accounts", kind="error")
+                    return False
+                if not endpoints.same_accounts(issuers.get(key, at), at):
+                    log(f"not signed in: the token of {rt.id} is from the Silicon Accounts at {issuers[key]}, and this silicon now "
+                        f"uses {at}. The token was not sent there. Create a token for {rt.id} at {at} and use that one, or go back "
+                        "to the earlier address", kind="error")
+                    hopeless = True
+                    return False
+                ok, me, _ = _run(accounts + ["login", "--silicon", rt.id, "--stk-stdin", "--json", "--quiet", "--force"], home, token + "\n")
+                if not ok:
+                    hopeless = _error(me).get("code") in ("invalid_credentials", "invalid_input")   # refused, or no STK at all
+                    log(f"could not sign in to Silicon Accounts as {rt.id}: {_why(me)}" +
+                        (" Correct the token, then start this silicon again." if hopeless else ""), kind="error")
+                    return False
+            if at and key not in issuers:                      # only once accepted: a mistyped address is never kept
+                rt._write("accounts.json", {**issuers, key: at})
+            return True
+
     def attempt():
         """One try at all that is still missing. Whether something is left to try again."""
         nonlocal public
-        ok, me, _ = _run(accounts + ["login", "status", "--json"], home)
-        if not (me.get("authenticated") and me.get("id") == rt.id):
-            ok, me, _ = _run(accounts + ["login", "--silicon", rt.id, "--stk-stdin", "--json", "--quiet", "--force"], home, token + "\n")
-            if not ok:
-                wrong = _error(me).get("code") in ("invalid_credentials", "invalid_input")   # refused, or no STK at all
-                log(f"could not sign in to Silicon Accounts as {rt.id}: {_why(me)}" +
-                    (" Correct the token, then start this silicon again." if wrong else ""), kind="error")
-                return not wrong
+        if not account():
+            return not hopeless
         left = False
         for app in rt.all_apps():
             if app in signed_in:
@@ -117,6 +146,8 @@ def connect(rt, token):
             threading.Thread(target=start_activity, args=(rt, accounts, home), daemon=True).start()   # never delays the start
         return left
 
+    rt.account = account
+
     def keep_trying():
         for wait in pauses():
             time.sleep(wait)
@@ -133,9 +164,19 @@ def _sign_in(rt, exe, app, accounts, home, log=None):
     """Signs one app in as the silicon unless it already is. Its login status, or None when it can't."""
     ok, status, _ = _run([exe, "login", "status", "--json"], home)
     if not (status.get("authenticated") and status.get("id") == rt.id):
-        ok, status, slt = _run(accounts + ["login", "--app", app, "--quiet"], home)
+        # Named, because without a name silicon-accounts 0.9.0 opens the browser and signs in the person who sits there.
+        grant = accounts + ["login", "--app", app, "--silicon", rt.id, "--quiet"]
+        ok, status, slt = _run(grant, home)
+        if not ok and rt.account():                            # the silicon's own sign-in ended, or an update left it behind
+            ok, status, slt = _run(grant, home)
         if ok:
             ok, status, _ = _run([exe, "login", "--slt-stdin", "--json"], home, slt + "\n")
+        if ok:
+            _, status, _ = _run([exe, "login", "status", "--json"], home)
+            who = str(status.get("id") or "")
+            ok = status.get("authenticated") and (who == rt.id or ":" not in who)   # some apps only give the uuid
+            if not ok and not status.get("error"):
+                status = {"error": f"it is signed in as {who or 'nobody'}, not as {rt.id}"}
         if not ok:
             (log or rt.log)(f"could not sign in to {app}: {_why(status)}", kind="warning")
             return None
@@ -153,6 +194,11 @@ def _command(name, log):
             why = ((done.stderr or done.stdout).strip().splitlines() or ["it gave no reason"])[0]
             log(f"Silicon Apps could not install {name}: {why}", kind="warning")
     return find()
+
+
+def watch(room):
+    """Where people watch a room."""
+    return f"{endpoints.page('stream')}/streams/{room}"
 
 
 def stream_rule(viewers):
@@ -229,7 +275,7 @@ def start_activity(rt, accounts, home, wait=30):
             last[sid] = say
             put(lines, say)
     listen(rt, omni_event)
-    rt.log(f"public activity: {WATCH + room}", kind="start")
+    rt.log(f"public activity: {watch(room)}", kind="start")
     publish(rt, exe, home, room, lines, lambda: _sign_in(rt, exe, STREAM, accounts, home), "public")
 
 
@@ -263,7 +309,7 @@ def start_stream(rt, accounts, home, viewers, log=None):
         rt.omni.log = tee
     if hasattr(rt.omni, "on_event"):                              # and everything a turn does: text, thoughts, tools
         listen(rt, omni_event)
-    rt.stream_url = WATCH + room
+    rt.stream_url = watch(room)
     sign_in = lambda: _sign_in(rt, exe, STREAM, accounts, home)
     for q, track, kind in ((lines, "activity", "text/plain"), (events, "events", "application/json")):
         threading.Thread(target=publish, args=(rt, exe, home, room, q, sign_in, track, kind), daemon=True).start()
@@ -285,10 +331,12 @@ def publish(rt, exe, home, room, lines, sign_in, track="activity", kind="text/pl
     """Feeds lines to one long `silicon-stream send`. When it ends (network, sign-in), it starts again after
     `retry` seconds. Lines wait in the queue meanwhile; Stream keeps no history, so viewers see only what's live."""
     while True:
+        was = stamp(exe)
         p = subprocess.Popen([exe, "send", room, "--stdin", "--lines", "--track", track, "--type", kind, "-q"],
                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              env={**os.environ, "SILICON_HOME": home})
         rt.children.append(p)
+        end_when_replaced(p, exe, was)
         try:
             while p.poll() is None:
                 p.stdin.write(lines.get() + "\n")
@@ -322,16 +370,37 @@ def dm_ting(line, me):
     return {"type": "dm.msg.received", "id": line.get("event_id", ""), "data": data}
 
 
+def stamp(exe):
+    try:
+        st = os.stat(exe)
+        return st.st_ino, st.st_mtime
+    except OSError:                                         # an update is putting the new one in its place
+        return None
+
+
+def end_when_replaced(p, exe, was, every=10):
+    """Ends `p` once an update has replaced its program. The old one would go on for good at the address it knows, also
+    when nothing answers there any more; whoever waits for it then starts the new one."""
+    def look():
+        while p.poll() is None:
+            if stamp(exe) not in (None, was):
+                return p.terminate()
+            time.sleep(every)
+    threading.Thread(target=look, daemon=True).start()
+
+
 def watch_dm(rt, exe, home, me, sign_in=lambda: None, retry=30):
     """Feeds `dm inbox --watch` to the silicon as tings. When the inbox ends (network, sign-in, an update of dm), it
     starts again after `retry` seconds. DM keeps the cursor, so messages sent meanwhile arrive then."""
     seen, now = set(), []
     atexit.register(lambda: [p.terminate() for p in now])   # the inbox must not outlive the silicon
     while True:
+        was = stamp(exe)
         with subprocess.Popen([exe, "inbox", "--watch", "--mark-delivered", "--json"], stdout=subprocess.PIPE, text=True,
                               stderr=subprocess.DEVNULL, env={**os.environ, "SILICON_HOME": home}) as p:
             now[:] = [p]
             rt.children.append(p)
+            end_when_replaced(p, exe, was)
             for raw in p.stdout:
                 try:
                     ting = dm_ting(json.loads(raw), me)

@@ -55,7 +55,7 @@ A Silicon's settings are in its `silicon.yaml`; the [guide](../docs/GUIDE.md#con
 | `SILICON_APPS_NO_DAEMON=1` | do not start the updater of Silicon Apps |
 | `SILICON_*_TIMEOUT_SECS` | time limits, listed [in the guide](../docs/GUIDE.md#time-limits) |
 
-The interpreter listens on `127.0.0.1:1823`, or the next lower free port. It calls Accounts, Apps and Ting only through their own commands, so their addresses are set there. The internet check in `availability.rs` has its two addresses in that file.
+The interpreter listens on `127.0.0.1:1823`, or the next lower free port. [endpoints.rs](endpoints.rs) holds every teamofsilicons.com address. Accounts, Apps and Ting are called only through their own commands, so a backend is named to them only when somebody chose one: by flag, variable or `silicon.yaml`, [in that order](../docs/GUIDE.md#another-companys-accounts-or-apps). The internet check in `availability.rs` has its two addresses in that file.
 
 | Local address | What it does |
 |---|---|
@@ -77,4 +77,5 @@ The guide has the [full list](../docs/GUIDE.md#files-storage-and-logs).
 - A background interpreter does not see variables you set later in a terminal.
 - `flow` and `functions` are read again for every event. Other changes need a new `silicon connect`.
 - An event can run twice if the computer stops at the wrong moment. Messages are protected against this, but shell commands in a flow are not.
+- A token is never sent to another Accounts than the one that accepted it, so changing the address needs a new token.
 - One interpreter runs many Silicons, so a value for one Silicon must never be kept in the process's environment.

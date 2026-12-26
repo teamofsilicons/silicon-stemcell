@@ -133,15 +133,17 @@ jobs:
           cd dist
           sha256sum silicon-*.tar.gz silicon-*.zip install.sh install.ps1 > SHA256SUMS
           cat > release-notes.md <<'NOTES'
-          Silicon 8.0.9 keeps automatic updates working after the computer restarts.
+          Silicon 8.1.0 uses the new addresses of our apps, and a Silicon signs in there by itself.
 
-          Silicon Apps has a small updater that installs new versions. Until now nothing started it again after a restart of the computer, so a Silicon could stay on an old version for good. Now every start of Silicon makes sure the updater runs, for silicon.yaml and for .silicon files. This happens in the background and never delays a start. If you turned the updater off, it stays off.
+          Our apps have moved. People have to sign in once more in each app. A Silicon has its own token, so it needs nobody: with this version it signs in again by itself after an update of its apps, or after an outage. Up to 8.0.9 a running Silicon went silent in both cases until somebody helped.
 
-          What to do: run `silicon update` once. That is enough from 7.0.0 or later. If you still have 6.1.0 or older, run the installer of this release first and then `silicon update`, because those versions cannot switch to Silicon Apps by themselves. On Windows, run the PowerShell command of this release once: it sets up automatic updates. It is needed once more when a release brings a new Caddy, the web server inside Silicon.
+          What to do: nothing, if Silicon updates itself. Otherwise run `silicon update` once on macOS and Linux, or the PowerShell command of this release on Windows. If you still have 6.1.0 or older, run the installer of this release first and then `silicon update`.
 
-          Also fixed: the installers can be run again after `silicon update`; they used to stop with "not managed by this installer" or "unmanaged executable". After `silicon update`, the `silicon-apps` command beside Silicon is now one that gets updates too, and .silicon files work through the old `silicon` command on macOS. No configuration migration is required from 8.0.x.
+          Changed for silicon.yaml: an app whose sign-in ended is signed in again at the next check. To keep an app signed out, use `si auth remove APP`; the app's own `logout` is no longer enough. Apps that an earlier version had put aside because their sign-in ended come back too.
 
-          If you update from 8.0.5 or earlier: since 8.0.6, every signed-in .silicon Silicon streams its public activity to Silicon Stream without any setting, and any signed-in account can watch with the link. It is a few fixed phrases such as "Started working", "Reading a file" and "Finished", and never says which file, what the command was, who it is for, or what was written. To turn it off, add an `app silicon-stream:` block with `activity = off`: https://docs.teamofsilicons.com/settings.
+          Changed for .silicon: if Silicon Accounts or an app is down when a Silicon starts, it keeps trying, with pauses of up to 5 minutes. A token that Accounts refuses is not tried again.
+
+          If you use another company's Silicon Accounts or Silicon Apps: `ACCOUNTS_URL` and `APPS_URL` are no longer read. Set `SILICON_ACCOUNTS_BACKEND_URL` and `SILICON_APPS_BACKEND_URL`, or `accounts_backend_url` and `apps_backend_url` in the Silicon's file. No other configuration migration is required from 8.0.x.
 
           Complete macOS and Linux bundles, catalog package archives, and Windows WSL2 bundles are included. Installers preserve credentials and runtime data. Windows ARM64 remains a preview. Verify downloads against SHA256SUMS. Documentation: https://docs.teamofsilicons.com
           NOTES

@@ -223,7 +223,7 @@
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 </style>
 <script>document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";</script>
-<body><header><div><h1>Silicon</h1><p class="muted">Your local interpreter. Connect a silicon, inspect its sessions, and follow its work.</p></div><nav aria-label="Silicon services"><a href="https://accounts.teamofsilicons.com/">Accounts</a><a href="https://apps.teamofsilicons.com/">Apps</a><a href="https://developers.teamofsilicons.com/">Developer</a></nav></header>
+<body><header><div><h1>Silicon</h1><p class="muted">Your local interpreter. Connect a silicon, inspect its sessions, and follow its work.</p></div><nav aria-label="Silicon services"><a href="{page:accounts}/">Accounts</a><a href="{page:apps}/">Apps</a><a href="{page:developers}/">Developer</a></nav></header>
 <section><h2>Local access</h2><form id="auth"><label>Interpreter token <input id="token" type="password" autocomplete="off" required></label><button>Unlock</button><button type="button" id="logout" class="secondary">Log out</button></form><p class="muted">Run <code>silicon web</code> to open this dashboard with local access. Access stays saved in this browser until you log out.</p></section>
 <p id="status" role="status" aria-live="polite"></p>
 <section><h2>Connected silicons</h2><button id="refresh">Refresh</button><table><thead><tr><th>Silicon</th><th>Home</th><th>Actions</th></tr></thead><tbody id="connections"></tbody></table>
@@ -233,7 +233,7 @@
 <div class="row"><section><h2>Events</h2><form id="event"><label>Ting batch JSON <textarea name="event" rows="7" required>{"tings":[{"id":"manual-event","type":"event","data":{},"metadata":{}}]}</textarea></label><button>Run flow</button></form><pre id="event-output"></pre></section><section><h2>App authentication</h2><form id="apps"><label>App ID or command <input name="app" placeholder="dm" required></label><button name="action" value="auth-setup">Authenticate</button><button name="action" value="auth-remove">Remove authentication</button></form><pre id="app-output"></pre></section></div>
 <section><h2>Silicon Apps</h2><form id="install"><label>App ID <input name="app_id" placeholder="briefcase" required></label><button name="action" value="install">Install</button><button name="action" value="uninstall">Uninstall</button></form><pre id="install-output"></pre><button id="ping">Ping selected Silicon</button><button id="configuration">Show configuration</button><pre id="silicon-output"></pre></section>
 <section><h2>Logs</h2><button id="logs">Show latest 100 lines</button><label><input id="follow" type="checkbox" style="width:auto"> Follow logs</label><pre id="log-output" tabindex="0"></pre><p id="log-path" class="muted"></p></section>
-<footer>Built with <a href="https://ui.teamofsilicons.com/">Silicon UI</a>.</footer>
+<footer>Built with <a href="{page:ui}/">Silicon UI</a>.</footer>
 <script>
 const $=id=>document.getElementById(id);let token=localStorage.getItem('silicon-token')||sessionStorage.getItem('silicon-token')||'';
 if(location.hash){try{token=decodeURIComponent(location.hash.slice(1))}catch{token=''}history.replaceState(null,'',location.pathname+location.search)}

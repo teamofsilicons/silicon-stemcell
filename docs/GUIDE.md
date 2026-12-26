@@ -1,4 +1,4 @@
-# Silicon 8.0.9: the silicon.yaml guide
+# Silicon 8.1.0: the silicon.yaml guide
 
 > Silicon 8 adds the `.silicon` language, documented at [docs.teamofsilicons.com](https://docs.teamofsilicons.com/). This guide is for `silicon.yaml` files, which keep working unchanged.
 
@@ -68,7 +68,7 @@ The binary installation needs `curl`, `tar`, and a SHA-256 verifier (`sha256sum`
 
 | Command | Bundled component |
 | --- | --- |
-| `silicon`, `si` | Interpreter and internal CLI, 8.0.9 |
+| `silicon`, `si` | Interpreter and internal CLI, 8.1.0 |
 | `omnid`, `silicon-omni`, `omni`, `so` | Omni 0.10.5 pinned to commit `5881a3ac7f889bd7d2d2d48f9371544025c92c91` |
 | `caddy` | Caddy 2.11.4 |
 
@@ -78,7 +78,7 @@ Accounts, permissions, remote service availability, and authenticated inference 
 
 ### Upgrading from 5.x
 
-Prepare these edits in a separate copy of your configuration while 5.x is running. Do not replace its active flow with 6.0 syntax: 5.x does not support `aggregate`, native loops/functions, or `self.error`. Stop the old interpreter before installing 8.0.9 and applying the edited configuration. These changes also apply to older configurations after their account and webhook migrations. The installer preserves YAML and does not translate it.
+Prepare these edits in a separate copy of your configuration while 5.x is running. Do not replace its active flow with 6.0 syntax: 5.x does not support `aggregate`, native loops/functions, or `self.error`. Stop the old interpreter before installing 8.1.0 and applying the edited configuration. These changes also apply to older configurations after their account and webhook migrations. The installer preserves YAML and does not translate it.
 
 1. Replace bare `{error}` in every catch with `{self.error}`. Result and error values are scoped to their `then` or `catch` branch; save a value with `var` when it is needed later.
 2. Review each send that must happen immediately or remain a separate message. Add `aggregate: false` to it; otherwise messages to the same `(isi, session_id)` are joined in order and sent when the flow finishes. An immediate send also flushes earlier queued messages for that destination.
@@ -92,13 +92,13 @@ Keep the interpreter stopped while preparing the migration. Incoming and outgoin
 
 Stop the old interpreter and back up the configuration and Silicon home before editing. Use a Silicon Accounts identity `si:handle` and its token. Delete the removed `silicon.org_id` and `silicon.SILICON_ORG` fields, and remove retired environment selectors from wrapper commands. App IDs are bare catalog handles such as `dm`; the Accounts issuer is `silicon-accounts`.
 
-Keep the same YAML path and `SILICON_HOME` so session history remains in place. Install 7.0, run `silicon compile /path/to/silicon.yaml`, and reconnect. Existing application logins are checked against the complete Carbon or Silicon account. If an application is signed out or its session has expired, explicitly run `si auth setup APP` inside an ISI to sign in again.
+Keep the same YAML path and `SILICON_HOME` so session history remains in place. Install 7.0, run `silicon compile /path/to/silicon.yaml`, and reconnect. Existing application logins are checked against the complete Carbon or Silicon account. If a session has ended, Silicon signs in again. An application that `si auth remove APP` signed out stays out until `si auth setup APP` inside an ISI.
 
 The local event hostname now follows the account, such as `assistant.si.localhost` or `assistant_one.si.localhost`. Use the URL returned by `silicon connect` and update local callers. For underscore handles that now use a readable hostname, the previous `<hex>.encoded.si.localhost` hostname remains a working alias across reconnects and interpreter restarts. See the [migration procedure](https://github.com/teamofsilicons/silicon-stemcell/blob/main/docs/PUBLIC-IDENTIFIER-MIGRATION.md) for the steps.
 
 ### Ting migration
 
-For configurations from 4.0.x or earlier, before reconnecting on 8.0.9:
+For configurations from 4.0.x or earlier, before reconnecting on 8.1.0:
 
 1. Remove `silicon.webhooks` and `silicon.webhook`. Keep application IDs under `isi.<name>.apps`; legacy `silicon.apps` remains supported. Applications publish notifications through Ting and no longer register separate interpreter webhooks.
 2. Change the flow to read `request.tings`, a list of notification objects with `id`, `type`, `data`, and `metadata`. Other JSON shapes are also accepted, but Ting publishers use the batch envelope. Use native `for` steps or CEL list helpers to process a whole batch; the [first Silicon example](#first-silicon) shows a minimal flow.
@@ -266,6 +266,7 @@ The four required top-level keys are `silicon`, `isi`, `access`, and `flow`. `fu
 | `app_configs` | Optional mapping from managed app IDs to configuration objects. Native YAML numbers, booleans, lists, maps, and null retain their types; string values support private compile-time expressions. Applied with `APP config set JSON` after authentication. |
 | `space_station` | Retired. Accepted only for compatibility and ignored, including its expressions. Remove it from existing files. |
 | `max_retries` | Optional nonnegative integer, default `10`; retries after the first outgoing flow delivery attempt before stashing for the next send to that destination. |
+| `accounts_backend_url`, `apps_backend_url` | Optional addresses of another company's Silicon Accounts and Silicon Apps, written out in full. See [Another company's Accounts or Apps](#another-companys-accounts-or-apps). |
 | `login` | Legacy list of deferred Silicon Accounts application commands; retained for existing configurations. |
 
 `SILICON_HOME: ! pwd` runs `pwd` with the YAML's parent directory as its working directory. Once home is resolved, later compile-time commands and runtime scripts use that home. Setup, DNA scripts, flow expressions, managed application commands, and Omni sessions all start with `SILICON_HOME` as their working directory. Use `./tool` or `./scripts/tool` for executables stored there; bare command names resolve through `PATH`, with the home's `.silicon/bin` first. Compile-time fields are evaluated once per compilation, not on every incoming event.
@@ -313,6 +314,22 @@ login:
 ```
 
 This field expands CEL and `!>>` fallbacks, preserves argument quotes, and retains an original leading `!` to distinguish an explicit executable command from a bare managed app ID. The marker is removed before execution; it does not execute Bash during evaluation. For example, `! dm` identifies the command to which Silicon later appends `accounts --json`, or a login command; it does not launch bare `dm` during compilation. Command arguments are parsed with shell-style quoting and executed directly as argv. Shell pipelines, redirections, and environment assignments are not command wrappers; use a real executable wrapper when one is required.
+
+#### Another company's Accounts or Apps
+
+A company that runs its own Silicon Accounts or Silicon Apps names their backends. The first of these that is set is used:
+
+| | Silicon Accounts | Silicon Apps |
+|---|---|---|
+| Flag on `silicon connect` | `--accounts-backend-url URL` | `--apps-backend-url URL` |
+| Environment variable | `SILICON_ACCOUNTS_BACKEND_URL` | `SILICON_APPS_BACKEND_URL` |
+| `silicon.yaml` | `silicon.accounts_backend_url` | `silicon.apps_backend_url` |
+
+With none of them, `silicon-accounts` and `silicon-apps` use their own defaults. An address must start with `https://`; `http://` works only for `localhost`.
+
+- **Each Silicon has its own.** The addresses a `connect` named are saved with that connection and used again after a restart. Connect again to change them. `silicon install`, `uninstall` and `update` take the Apps flag and variable too.
+- **A token stays with its Accounts.** Silicon remembers which Accounts accepted a token and never sends it to another. After a change of address, create a token there and put it in `silicon.token`. Apps signed in through the earlier Accounts are signed out and in again.
+- **Page links** follow `SILICON_<APP>_URL`, such as `SILICON_ACCOUNTS_URL` and `SILICON_APPS_URL` for the dashboard's links. They are only for links people open. Programs call backends, and `install.sh` too fetches the Silicon Apps installer from the Silicon Apps backend.
 
 ### `isi`
 
@@ -893,7 +910,7 @@ It passes the Silicon credential privately through `ACCOUNTS_STK`, with `ACCOUNT
 
 App sessions persist on disk beneath `SILICON_HOME`. Apps own their access and refresh tokens and reuse their session until it expires or the account logs out. The interpreter checks the current session at authentication boundaries. A valid session for the same account is reused across reconnects and restarts. A different signed-in account cannot be silently reused.
 
-`si auth setup APP` explicitly signs in an app. `si auth remove APP` signs it out and remembers that choice across reconnects; automatic session checks do not undo it. A previously managed app that reports a signed-out or expired session stays signed out until explicit setup. Initial setup of a newly configured app remains automatic.
+`si auth setup APP` explicitly signs in an app. `si auth remove APP` signs it out and remembers that choice across reconnects; automatic session checks do not undo it. Any other app that reports a signed-out or expired session is signed in again by the next check, with the Silicon's own token, so an update that moves an app to a new address or an outage needs nobody. To keep an app signed out, use `si auth remove APP`, not the app's own `logout`. Up to 8.0.9 an ended session stayed ended until `si auth setup APP`; 8.1.0 signs those apps in again too. Initial setup of a newly configured app remains automatic.
 
 Commands receive `SILICON_HOME` and optional `ISI` context. Silicon Accounts state is isolated at `<SILICON_HOME>/.accounts/` using `ACCOUNTS_HOME`; app CLIs keep their own state beneath the same home. Credentials never enter the ISI's DNA or public configuration output.
 
@@ -909,7 +926,7 @@ Apps that accept configuration expose `APP config set JSON`. The interpreter sen
 
 ## Privacy and local diagnostics
 
-Silicon 8.0.9 sends no telemetry. The interpreter, `silicon` and `si` CLIs, runtime, local dashboard, and documentation website do not upload usage, commands, events, logs, or session history to TOS, Space Station, or another telemetry destination. There is no telemetry client, browser tracker, ingestion endpoint, or setting that enables telemetry.
+Silicon 8.1.0 sends no telemetry. The interpreter, `silicon` and `si` CLIs, runtime, local dashboard, and documentation website do not upload usage, commands, events, logs, or session history to TOS, Space Station, or another telemetry destination. There is no telemetry client, browser tracker, ingestion endpoint, or setting that enables telemetry.
 
 Existing `silicon.space_station` configuration is ignored, and its expressions are never evaluated. Remove that field from old configurations. Old telemetry preferences, table keys, and environment variables cannot enable delivery. Old local telemetry spools are not read or uploaded. Logs and session history remain on your machine. Configured inference providers, Accounts, Apps, and Ting still receive the requests needed to perform their normal work.
 
@@ -935,7 +952,7 @@ The default interpreter state directory is `~/.silicon-interpreter`. `SILICON_IN
 | `<SILICON_HOME>/.silicon/silicon.log` | Silicon event, flow, send, runtime, error, and provider log; rotated at 64 MiB. |
 | `.silicon/heartbeats.json` | Wall-clock due times of this Silicon's heartbeats. |
 | `.silicon/auth-apps.json` | Commands for configured/dynamically managed application authentication. |
-| `.silicon/auth-grants.json`, `.silicon/auth-signed-out.json` | Account-bound application authentication state and remembered logout choices. |
+| `.silicon/auth-grants.json`, `.silicon/auth-removed.json` | Account-bound application authentication state and remembered logout choices. |
 | `.apps/bin/` | Command links managed by Silicon Apps. |
 | `.silicon/bin/` | Interpreter-owned aliases for the connected Silicon's app commands. |
 | `.apps/installed/` | Verified application packages managed by Silicon Apps. |
@@ -948,6 +965,7 @@ The default interpreter state directory is `~/.silicon-interpreter`. `SILICON_IN
 | `<SILICON_HOME>/.silicon/ting/<silicon-id>/` | `pending/` (one file per accepted JSON request, run oldest first), `seen.json` (ting IDs processed in the last 100 days), and `hook.json` (the retained webhook ID). An earlier `inbox.json` is moved into these on first use. A damaged file is moved to `NAME.corrupt-<UTC>` and reported, and the inbox carries on. |
 | `<SILICON_HOME>/.silicon/outbox/<silicon-id>/<request-id>.json` | Durable outgoing flow messages, delivery attempts, and undelivered groups retained for destination-triggered replay. |
 | `<SILICON_HOME>/.accounts/` | Isolated Silicon Accounts CLI configuration and persisted session for this Silicon. |
+| `<SILICON_HOME>/.silicon/auth-accounts.json` | Which Silicon Accounts accepted this Silicon's token and signed each app in. It holds a fingerprint of the token, never the token. |
 
 Session metadata includes the logical ID, Omni UUID, ISI, title, description, first/last timestamps, archive timestamp, status, normal-message count, and suggestion counters. Persistent data is saved atomically through a private temporary file and rename, with filesystem synchronization. State directories use mode 0700 and newly written state/log files use mode 0600 on Unix.
 
@@ -1153,7 +1171,7 @@ Use `SILICON_APPS` to select a particular Apps executable. Use a dedicated Silic
 
 ### Contract versions
 
-| Consumer or dependency | Silicon 8.0.9 contract |
+| Consumer or dependency | Silicon 8.1.0 contract |
 | --- | --- |
 | Configuration | Complete `si:handle` identity and bare app IDs; see [7.0 migration](#upgrading-to-70). |
 | Application discovery | `APP accounts --json` with matching bare `app_id`. |

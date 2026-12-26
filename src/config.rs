@@ -1,4 +1,5 @@
 //! YAML plus the small shell/ordered-flow notation used by silicon.yaml.
+use crate::endpoints::Backends;
 use anyhow::{anyhow, bail, Context, Result};
 use chrono_tz::Tz;
 use serde::de::{DeserializeOwned, MapAccess, SeqAccess, Visitor};
@@ -31,6 +32,11 @@ pub struct Silicon {
     pub login: Vec<String>,
     #[serde(default = "default_max_retries")]
     pub max_retries: usize,
+    /// Another company's Silicon Accounts and Silicon Apps; the environment and flags win.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts_backend_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apps_backend_url: Option<String>,
 }
 
 fn default_max_retries() -> usize {
@@ -80,6 +86,9 @@ pub struct Config {
     pub warnings: Vec<String>,
     #[serde(skip)]
     pub generation: uuid::Uuid,
+    /// The backends its connect named by flag or environment variable, saved with the connection.
+    #[serde(skip)]
+    pub backends: Backends,
 }
 
 impl Config {
@@ -105,19 +114,21 @@ impl Config {
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        Self::load_with_starters(path.as_ref(), false, |_| Ok(()))
+        Self::load_with_starters(path.as_ref(), None, |_| Ok(()))
     }
 
+    /// `backends` are those the connect named by flag or environment variable.
     pub(crate) fn load_for_connect(
         path: impl AsRef<Path>,
+        backends: &Backends,
         before_starters: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<Self> {
-        Self::load_with_starters(path.as_ref(), true, before_starters)
+        Self::load_with_starters(path.as_ref(), Some(backends), before_starters)
     }
 
     fn load_with_starters(
         path: &Path,
-        refresh: bool,
+        connecting: Option<&Backends>,
         before_starters: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<Self> {
         let path = path
@@ -179,7 +190,18 @@ impl Config {
         }
         let text = utf8(&home, "silicon.SILICON_HOME")?.to_owned();
         before_starters(&home)?;
-        let mut starters = Some(crate::starters::Resolver::new(&home, refresh));
+        let setting = |name: &str| document["silicon"][name].as_str();
+        let backends = connecting
+            .cloned()
+            .unwrap_or_default()
+            .or(Backends::from_env()?)
+            .or(Backends::from_settings(
+                setting("accounts_backend_url"),
+                setting("apps_backend_url"),
+            )?);
+        // Before the first tool runs in this home; Starter files already come from Silicon Apps.
+        crate::endpoints::choose(&home, backends, connecting.is_some());
+        let mut starters = Some(crate::starters::Resolver::new(&home, connecting.is_some()));
         starters
             .as_mut()
             .unwrap()
@@ -306,6 +328,7 @@ impl Config {
             config.path = path;
             config.home = home;
             config.warnings = warnings;
+            config.backends = connecting.cloned().unwrap_or_default();
             config.validate()?;
             Ok(config)
         })();
@@ -634,6 +657,8 @@ fn validate_expressions(document: &Yaml) -> Result<()> {
                     "app_configs",
                     "login",
                     "max_retries",
+                    "accounts_backend_url",
+                    "apps_backend_url",
                 ],
             )?;
             let mut silicon = value.clone();
@@ -1830,6 +1855,35 @@ mod retired_reporting_tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn the_connect_chooses_backends_before_the_file_does() {
+        let home = std::env::temp_dir().join(format!("silicon-backends-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&home).unwrap();
+        let path = home.join("silicon.yaml");
+        let write = |accounts: &str| {
+            fs::write(&path, format!("silicon:\n  id: si:example\n  token: test-token\n  timezone: UTC\n  SILICON_HOME: .\n  inference_providers: [all-available-providers]\n  accounts_backend_url: {accounts}\n  apps_backend_url: https://apps.example\nisi:\n  main:\n    model: fast\n    primary_send_mode: global\n    session_type: persistent\n    dna:\n      assemble: []\n      next_refresh: 30m\naccess:\n  main: []\nflow: []\n")).unwrap();
+        };
+        write("https://file.example");
+        let asked = Backends::from_settings(Some("https://asked.example"), None).unwrap();
+        let config = Config::load_for_connect(&path, &asked, |_| Ok(())).unwrap();
+        assert_eq!(config.backends, asked);
+        let chosen = || crate::endpoints::chosen(&home);
+        assert_eq!(chosen().accounts.as_deref(), Some("https://asked.example"));
+        assert_eq!(chosen().apps.as_deref(), Some("https://apps.example"));
+        // Reading the file again, as `si app install` does, changes nothing until a connect.
+        Config::load(&path).unwrap();
+        assert_eq!(chosen().accounts.as_deref(), Some("https://asked.example"));
+        Config::load_for_connect(&path, &Backends::default(), |_| Ok(())).unwrap();
+        assert_eq!(chosen().accounts.as_deref(), Some("https://file.example"));
+        write("http://file.example");
+        let error = Config::load(&path).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("silicon.accounts_backend_url cannot be used"),
+            "{error:#}"
+        );
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
