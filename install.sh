@@ -43,6 +43,8 @@ case "$apps_backend" in
     https://*) ;;
     *) fail "'$apps_backend' must start with https://" ;;
 esac
+# Empty means that nobody chose one, but silicon-apps would take it for an address. WSL passes unset variables on like that.
+[ -n "${SILICON_APPS_BACKEND_URL:-}" ] || unset SILICON_APPS_BACKEND_URL
 
 case "$version" in ''|*[!A-Za-z0-9._-]*) fail "SILICON_VERSION must be a release tag, without slashes, not '$version'" ;; esac
 case "$repository" in ''|*[!A-Za-z0-9._/-]*) fail "invalid SILICON_REPOSITORY '$repository'" ;; esac

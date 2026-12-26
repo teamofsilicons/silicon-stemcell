@@ -127,8 +127,14 @@ impl Backends {
             .filter_map(|(name, url)| Some((name, url.as_deref()?)))
     }
 
-    /// Flags win over the environment by replacing it, before this process starts a thread.
+    /// Flags win over the environment by replacing it, before this process starts a thread. An
+    /// empty variable goes away: silicon-apps would take it for an address.
     pub fn replace_env(&self) {
+        for name in [ACCOUNTS_VAR, APPS_VAR] {
+            if std::env::var(name).is_ok_and(|url| url.trim().is_empty()) {
+                std::env::remove_var(name);
+            }
+        }
         for (name, url) in self.vars() {
             std::env::set_var(name, url);
         }

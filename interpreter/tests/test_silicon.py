@@ -1133,6 +1133,15 @@ class Endpoints(Case):
         self.addCleanup(env.stop)
         self.addCleanup(endpoints._from_file.clear)
 
+    def test_an_empty_address_is_none(self):
+        from silicon import endpoints
+        os.environ["SILICON_APPS_BACKEND_URL"] = " "
+        endpoints.use({})
+        self.assertNotIn("SILICON_APPS_BACKEND_URL", os.environ)
+        os.environ["SILICON_ACCOUNTS_BACKEND_URL"] = ""
+        endpoints.use({"accounts_backend_url": self.ACME})
+        self.assertEqual(os.environ["SILICON_ACCOUNTS_BACKEND_URL"], self.ACME)
+
     def test_only_https_or_this_computer_may_get_credentials(self):
         from silicon.endpoints import address
         for good in (self.ACME, "https://acme.example:8443/accounts/", "http://localhost:4000", "http://127.0.0.1", "http://[::1]:4000"):

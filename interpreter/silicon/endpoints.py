@@ -62,6 +62,8 @@ def use(env):
             _from_file.add(name)
         if chosen:
             os.environ[name] = address(chosen)
+        else:
+            os.environ.pop(name, None)                          # silicon-apps would take an empty one for an address
 
 
 def carried():

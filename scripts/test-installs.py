@@ -624,7 +624,8 @@ def provision():
         return done
 
     def install():
-        return run('sh', str(SOURCE / 'windows/provision.sh'), str(payload), digest, f'v{NEW}', '/mnt/powershell.exe',
+        # Windows passes the variable on even when it is not set, and then it is empty.
+        return run('env', 'SILICON_APPS_BACKEND_URL=', 'sh', str(SOURCE / 'windows/provision.sh'), str(payload), digest, f'v{NEW}', '/mnt/powershell.exe',
                    'opener.ps1', 'none', 'Silicon Interpreter S-1-5-21-1')
 
     def step(name):

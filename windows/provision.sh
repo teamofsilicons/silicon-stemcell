@@ -19,6 +19,8 @@ case "$apps_backend" in
     https://*) ;;
     *) fail "'$apps_backend' must start with https://" ;;
 esac
+# Empty means that nobody chose one, but silicon-apps would take it for an address. WSL passes unset variables on like that.
+[ -n "${SILICON_APPS_BACKEND_URL:-}" ] || unset SILICON_APPS_BACKEND_URL
 # Shell-quoted argv, so an error names exactly what ran.
 command_line() {
     line=
