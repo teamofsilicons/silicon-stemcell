@@ -1,0 +1,18 @@
+name: Main release source
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  source:
+    name: Main source is staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require a staging merge
+        env:
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: test "$HEAD_BRANCH" = staging
