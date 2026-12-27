@@ -2,7 +2,7 @@ name: Check Silicon
 
 on:
   push:
-    branches: [main]
+    branches: [staging]
   pull_request:
     branches: [staging]
   workflow_dispatch:
