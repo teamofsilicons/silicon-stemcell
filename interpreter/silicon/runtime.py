@@ -1,5 +1,5 @@
 """Loads a .silicon file and runs it: evaluator, isis, sessions, events, timers."""
-import ast, datetime, importlib.util, json, os, queue, re, shutil, subprocess, sys, threading, time
+import ast, datetime, importlib.util, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
 from . import endpoints
 from .lang import ISI_SETTINGS, SiliconError, old_times, parse
@@ -13,6 +13,7 @@ SENT = ("message_sent", "dm.msg.sent", "dm.ack")
 SETTINGS = ("id", "token", "home", "apps", "setup", "stream", "retry_interrupted", *endpoints.SETTINGS)
 NUDGE = "This session has been running a while. If it's a good moment, start a fresh one."
 INTERRUPTED = "Your previous run was interrupted before finishing. Check what was already done before continuing."
+LIMITS = {"EXPRESSION": 5 * 60, "SETUP": 30 * 60}       # seconds a command may take, as for silicon.yaml (src/process.rs)
 JOURNAL_LINES = 256     # the journal is shortened when it grows past this
 current = None          # the running Silicon, for `from silicon import send, state, log`
 
@@ -84,6 +85,7 @@ class Silicon:
         self._stopping = False
         self.prev_pid, self.prev_lock_mtime_ns, self.lock_mtime_ns = None, None, None
         self.tell_cmd = "silicon tell"
+        self._limit = "EXPRESSION"                          # which of LIMITS a `! command` gets
         self.resolver, self.routes, self.accounts = None, {}, []   # omni's own routing, once a real run has it
         self.signed_in, self.children = [], []              # apps signed in as this silicon; processes to stop with it
         self._omni_retry = 0                                # when a dead omni may be tried again (time.monotonic)
@@ -398,10 +400,10 @@ class Silicon:
     def shell(self, cmd, cwd=None):
         if self.dry:
             return ""
-        p = subprocess.run(cmd, shell=True, cwd=cwd or self.home, capture_output=True, text=True)
-        if p.returncode:
-            raise SiliconError(f"'! {cmd}' failed: {p.stderr.strip() or 'exit ' + str(p.returncode)}")
-        return p.stdout.strip()
+        code, out, err = run_tool(cmd, self._limit, shell=True, cwd=cwd or self.home)
+        if code:
+            raise SiliconError(f"'! {cmd}' failed: {err.strip() or 'exit ' + str(code)}")
+        return out.strip()
 
     # ---------- loading ----------
 
@@ -939,10 +941,10 @@ class Silicon:
         # Draft: until apps publish a manifest, an action is `<app> <action> <values...> --name value`
         cmd = [exe, action] + [text(a) for a in args] + [x for k, v in kwargs.items() for x in (f"--{k}", text(v))]
         env = {**os.environ, "SILICON_HOME": self.app_home} if self.app_home else None
-        p = subprocess.run(cmd, capture_output=True, text=True, cwd=self.home, env=env)
-        out = Obj(ok=p.returncode == 0, error=p.stderr.strip() if p.returncode else "", text=p.stdout.strip())
+        code, said, err = run_tool(cmd, "EXPRESSION", cwd=self.home, env=env)
+        out = Obj(ok=code == 0, error=err.strip() if code else "", text=said.strip())
         try:
-            data = json.loads(p.stdout)
+            data = json.loads(said)
             out.update(deep(data) if isinstance(data, dict) else {"data": deep(data)})
         except ValueError:
             pass
@@ -1423,9 +1425,12 @@ class Silicon:
             self.signed_in = connect(self, token)
         try:
             if "setup" in env:
+                self._limit = "SETUP"
                 text(env["setup"])
         except SiliconError as e:
             self.fail("setup", e.msg)
+        finally:
+            self._limit = "EXPRESSION"
 
     @staticmethod
     def _stamp():
@@ -1561,6 +1566,46 @@ class Silicon:
 
 
 ISI = IsiSpace()
+
+
+def time_limit(kind):
+    """Seconds, from SILICON_<KIND>_TIMEOUT_SECS or LIMITS."""
+    said = os.environ.get(f"SILICON_{kind}_TIMEOUT_SECS", "").strip()
+    return int(said) if said.isdigit() and int(said) else LIMITS[kind]
+
+
+def run_tool(cmd, kind, **more):
+    """Run a command to its end: (exit code, output, errors). At its time limit it is stopped with everything it
+    started, since no message and no timer is handled meanwhile."""
+    limit = time_limit(kind)
+    own = not (sys.stdin and sys.stdin.isatty())            # in a terminal it stays in front, so that it can ask for a password
+    # Files, not pipes: something it leaves running in the background would keep a pipe open.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=own, **more)
+
+        def stop(sig):
+            try:
+                os.killpg(p.pid, sig) if own else p.send_signal(sig)
+            except OSError:                                 # it ended by itself just now
+                pass
+        note = ""
+        try:
+            p.wait(limit)
+        except subprocess.TimeoutExpired:
+            note = f"stopped after {limit} s (SILICON_{kind}_TIMEOUT_SECS changes this limit)"
+            stop(signal.SIGTERM)
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+            stop(signal.SIGKILL)
+            p.wait()
+        except BaseException:                               # Ctrl-C: it is not in our group, so it did not hear it
+            stop(signal.SIGTERM)
+            raise
+        out.seek(0), err.seek(0)
+        said, wrong = (f.read().decode("utf-8", "replace") for f in (out, err))
+    return (p.returncode or 1) if note else p.returncode, said, "\n".join(x for x in (wrong.strip(), note) if x)
 
 
 def _fsync_dir(path):

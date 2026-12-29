@@ -102,7 +102,7 @@ if not result.ok:
 <tr><td><code>len</code>, <code>range</code>, <code>enumerate</code></td><td>As in Python.</td></tr>
 <tr><td><code>skip</code></td><td>Returned from a function to mean "drop this one".</td></tr>
 <tr><td><code>id</code></td><td>This silicon's id.</td></tr>
-<tr><td><code>! command</code></td><td>Runs a shell command, as a line of its own or as a value.</td></tr>
+<tr><td><code>! command</code></td><td>Runs a shell command, as a line of its own or as a value. It is stopped after 5 minutes (<a href="events.html#time-limits">Time limits</a>).</td></tr>
 <tr><td><code>app.action(…)</code></td><td>Calls an app directly: <code>ring.call(number, "Sev 1")</code>.</td></tr>
 </tbody>
 </table>

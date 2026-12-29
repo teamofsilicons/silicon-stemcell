@@ -379,6 +379,11 @@ omni is dropped and logged by default (`retry_interrupted = True` resends it wit
 watcher keeps its own cursor (`dm-cursor.json`) updated only after messages reach the journal, so unread lines in the
 pipe are not lost.
 
+**Time limits.** A `! command` or an app call is stopped after 5 minutes, with everything it started, and counts as
+failed: meanwhile no message and no timer is handled. `setup` gets 30 minutes. `$SILICON_EXPRESSION_TIMEOUT_SECS` and
+`$SILICON_SETUP_TIMEOUT_SECS` change that. A command that ends with `&` goes on in the background. Functions from a `.py`
+file have no limit.
+
 **When omni goes away.** If the omni daemon stops while the silicon runs (omni was updated, or it died), the runs
 in flight fail (`on isi.<name>.failed`). Before it handles the next event, the interpreter starts the installed
 omni and connects again; sessions carry on, since omni keeps them. If omni does not come back, sends fail, say

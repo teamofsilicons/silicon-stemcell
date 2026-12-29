@@ -13,7 +13,7 @@ MAC = sys.platform == "darwin"
 LABEL, UNIT = "com.teamofsilicons.silicon", "silicon"       # src/service.rs uses these for the silicon.yaml interpreter
 # What a supervisor does not pass on and the run reads: where things are, and whether updates are off. Never a token.
 CARRIED = ("PATH", "OMNI_HOME", "SILICON_HOME", "SILICON_REGISTRY", "SILICON_APPS_NO_DAEMON",
-           "SILICON_RETRY_INTERRUPTED")
+           "SILICON_RETRY_INTERRUPTED", "SILICON_EXPRESSION_TIMEOUT_SECS", "SILICON_SETUP_TIMEOUT_SECS")
 
 
 def name_for(file):

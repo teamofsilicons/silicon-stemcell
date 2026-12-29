@@ -1,5 +1,5 @@
 """Crash durability, recovery, file syncing and cursor safety for the .silicon interpreter."""
-import json, os, random, signal, socket, subprocess, sys, tempfile, textwrap, threading, time, unittest, urllib.request
+import json, os, random, signal, socket, subprocess, sys, tempfile, textwrap, threading, time, unittest, unittest.mock, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -839,6 +839,54 @@ class Durability(unittest.TestCase):
         self.assertGreater(len(taken), 50)
         self.assertEqual(sorted(set(taken) - set(got)), [], "lost")
         self.assertEqual(sorted(t for t in set(got) if got.count(t) > 1), [], "sent twice")
+
+    def test_a_hanging_command_is_stopped_with_what_it_started(self):
+        folder, path = self.make_file('''
+            id = "si:hang"
+            apps = [dm]
+            isi a:
+                model = fast
+            on ting.dm.new:
+                if ting.message == "hang":
+                    ! sleep 300 & echo $! > child; trap "" TERM; echo so far >&2; wait; sleep 300
+                if ting.message == "app":
+                    r = dm.send("c:ana", "x")
+                    log(r.error)
+                if ting.message == "background":
+                    log(! sleep 20 & echo started)
+                send(isi.a, ting.message)
+            on every 1s:
+                log("timer")
+        ''')
+        with open(os.path.join(folder, "dm"), "w") as f:
+            f.write("#!/bin/sh\nsleep 300\n")
+        os.chmod(os.path.join(folder, "dm"), 0o755)
+        env = {"SILICON_EXPRESSION_TIMEOUT_SECS": "1", "PATH": folder + os.pathsep + os.environ["PATH"]}
+        with unittest.mock.patch.dict(os.environ, env):
+            rt = Silicon(path, omni=FakeOmni(), state_dir=tempfile.mkdtemp(prefix="silicon-hang-"))
+            began = time.time()
+            for m in ("hang", "app", "background", "next"):
+                rt.feed([dm("c:ana", m)])
+            rt.q.put(("timer", rt.timers[0]))
+            rt.drain()
+        self.assertLess(time.time() - began, 15)
+        said = "\n".join(line for _, line in rt.trace)
+        self.assertIn("so far\nstopped after 1 s (SILICON_EXPRESSION_TIMEOUT_SECS", said)
+        self.assertEqual(said.count("stopped after 1 s"), 2, said)
+        self.assertIn(("log", "started"), rt.trace)
+        self.assertIn(("log", "timer"), rt.trace)
+        self.assertEqual([c[2] for c in rt.omni.calls if c[0] == "prompt"], ["app", "background", "next"])
+        with open(os.path.join(folder, "child")) as f:
+            child = int(f.read())
+        time.sleep(0.2)
+        self.assertRaises(ProcessLookupError, os.kill, child, 0)
+
+    def test_setup_has_its_own_limit(self):
+        folder, path = self.make_file('id = "si:setup"\nsetup = ! sleep 2; touch done\nisi a:\n    model = fast\n')
+        with unittest.mock.patch.dict(os.environ, {"SILICON_EXPRESSION_TIMEOUT_SECS": "1"}):
+            rt = Silicon(path, omni=FakeOmni(), state_dir=tempfile.mkdtemp(prefix="silicon-setup-"))
+            rt.start()
+        self.assertTrue(os.path.exists(os.path.join(folder, "done")), rt.trace)
 
     def test_retry_interrupted_setting_validation(self):
         _, path = self.make_file('id = "si:bad"\nretry_interrupted = "yes"\n')

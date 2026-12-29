@@ -23,7 +23,7 @@
 <tr><td><code>token</code></td><td>text, or <code>! command</code></td><td><code>$SI_HANDLE_TOKEN</code>, named after <code>id</code></td></tr>
 <tr><td><code>home</code></td><td>a path, or <code>! command</code></td><td>the file's folder</td></tr>
 <tr><td><code>apps</code></td><td>a list of app ids</td><td><code>[]</code></td></tr>
-<tr><td><code>setup</code></td><td><code>! command</code>, run once before any isi starts</td><td>none</td></tr>
+<tr><td><code>setup</code></td><td><code>! command</code>, run once before any isi starts, for at most 30 minutes</td><td>none</td></tr>
 <tr><td><code>accounts_backend_url</code>, <code>apps_backend_url</code></td><td>text: an <code>https://</code> address</td><td>our Accounts and Apps</td></tr>
 <tr><td><code>retry_interrupted</code></td><td><code>True</code> / <code>False</code></td><td><code>False</code> (also <code>$SILICON_RETRY_INTERRUPTED</code>)</td></tr>
 <tr><td><code>app &lt;id&gt;:</code></td><td>a block of that app's settings</td><td>setup, then <code>$&lt;APP&gt;_&lt;SETTING&gt;</code>, then the app's default</td></tr>

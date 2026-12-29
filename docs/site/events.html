@@ -102,6 +102,13 @@ logged by default; set <code>retry_interrupted = True</code> (or <code>SILICON_R
 over again with a note to check what was already done. Damaged state files are kept aside as
 <code>*.damaged-&lt;time&gt;</code> and reported rather than silently overwritten.</p>
 
+<h2 id="time-limits">Time limits</h2>
+<p>A silicon handles one event at a time, so a command that never ends would stop everything. A <code>! command</code> or
+an app call is stopped after 5 minutes, together with everything it started, and counts as failed. <code>setup</code> gets
+30 minutes. The environment variables <code>SILICON_EXPRESSION_TIMEOUT_SECS</code> and
+<code>SILICON_SETUP_TIMEOUT_SECS</code> change that. For longer work, start it in the background:
+<code>! ./report.sh &gt; report.log 2&gt;&amp;1 &amp;</code>. A function from a <code>.py</code> file has no limit.</p>
+
 <h2>The silicon itself</h2>
 <table>
 <thead><tr><th>Event</th><th>Runs when</th></tr></thead>
