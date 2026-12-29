@@ -151,7 +151,8 @@ def serve(rt, port):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Nobody stops the server before the process ends, so it need not look twice a second whether somebody did.
+    threading.Thread(target=server.serve_forever, args=(3600,), daemon=True).start()
     return server.server_address[1]
 
 

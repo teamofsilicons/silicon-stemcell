@@ -1,5 +1,5 @@
 """Loads a .silicon file and runs it: evaluator, isis, sessions, events, timers."""
-import ast, datetime, importlib.util, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import ast, collections, datetime, importlib.util, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
 from . import endpoints
 from .lang import ISI_SETTINGS, SiliconError, old_times, parse
@@ -13,7 +13,8 @@ SENT = ("message_sent", "dm.msg.sent", "dm.ack")
 SETTINGS = ("id", "token", "home", "apps", "setup", "stream", "retry_interrupted", *endpoints.SETTINGS)
 NUDGE = "This session has been running a while. If it's a good moment, start a fresh one."
 INTERRUPTED = "Your previous run was interrupted before finishing. Check what was already done before continuing."
-LIMITS = {"EXPRESSION": 5 * 60, "SETUP": 30 * 60}       # seconds a command may take, as for silicon.yaml (src/process.rs)
+LIMITS = {"EXPRESSION": 5 * 60, "SETUP": 30 * 60, "CHECK": 60}       # seconds a command may take, as for silicon.yaml (src/process.rs)
+CATCH_UP = 5            # minutes a clock schedule may be late and still run
 JOURNAL_LINES = 256     # the journal is shortened when it grows past this
 current = None          # the running Silicon, for `from silicon import send, state, log`
 
@@ -67,7 +68,8 @@ class Silicon:
         global current
         current = self
         self.path, self.omni, self.dry, self.clock = os.path.abspath(path), omni, dry, clock
-        self.issues, self.trace, self.app_calls, self.app_fakes = [], [], [], {}
+        self.issues, self.app_fakes = [], {}
+        self.trace, self.app_calls = collections.deque(maxlen=1000), collections.deque(maxlen=1000)     # the latest
         self.log_fn = log or (lambda line: None)
         self.isis, self.handlers, self.models, self.app_settings, self.timers = {}, [], {}, {}, []
         self.has_models_block, self.modules, self.line, self._warned = False, {}, 0, set()
@@ -90,6 +92,8 @@ class Silicon:
         self.signed_in, self.children = [], []              # apps signed in as this silicon; processes to stop with it
         self._omni_retry = 0                                # when a dead omni may be tried again (time.monotonic)
         self.program = self._stamp()
+        self._refused = None                                # (a new program that does not start here, when to try it again)
+        self._looked = None                                 # when the schedules were last looked at
         self.account = lambda: False                        # signs the silicon in again at Silicon Accounts, once connected
         self.app_home = ""                                  # where apps keep this silicon's sign-in, once connected
         self.stream_url = ""                                # where people watch this silicon, once it streams
@@ -1384,12 +1388,16 @@ class Silicon:
         self.save()
 
     def tick(self, now):
-        """Fire every timer that is due at `now` (a datetime)."""
+        """Fire every timer that is due at `now` (a datetime). A clock schedule whose minute passed since the last look,
+        behind a long handler, still runs once."""
         stamp = now.timestamp()
+        behind = max(0, min(CATCH_UP, int(stamp // 60 - self._looked // 60) - 1)) if self._looked is not None else 0
+        self._looked = stamp
+        minutes_due = [now - datetime.timedelta(minutes=n) for n in range(behind, -1, -1)]
         for t in self.timers:
             if t["kind"] == "cron":
                 minute = now.strftime("%Y%m%d%H%M")
-                if t["last"] != minute and cron_match(t["cron"], now):
+                if t["last"] != minute and any(cron_match(t["cron"], m) for m in minutes_due):
                     self.q.put(("timer", t))
                 t["last"] = minute
             else:
@@ -1399,6 +1407,14 @@ class Silicon:
                     self.q.put(("timer", t))
                     while t["next"] <= stamp:
                         t["next"] += t["minutes"] * 60
+
+    def idle_time(self, now):
+        """How long the loop may sleep when nothing arrives: until the next timer, and a minute at most."""
+        stamp = now.timestamp()
+        waits = [60 - stamp % 60 if t["kind"] == "cron" else t["next"] - stamp for t in self.timers]
+        if not getattr(self.omni, "alive", True) and any(l["pending"] for l in self.live.values()):
+            waits.append(5)                                 # messages in line for an omni that went away
+        return min(max(min(waits, default=60), 0.01), 60)
 
     def drain(self, timeout=10):
         """Handle events until nothing is left to do."""
@@ -1448,6 +1464,16 @@ class Silicon:
         if self._stamp() in (None, self.program) or not self.q.empty() or any(
                 l["busy"] or l["pending"] for l in self.live.values()):
             return
+        new = self._stamp()
+        if self._refused and self._refused[0] == new and time.monotonic() < self._refused[1]:
+            return
+        code, said, err = run_tool([sys.executable, sys.argv[0], "check", self.path], "CHECK")
+        if code:                                            # a version that can't run this file must not replace one that does
+            if not self._refused or self._refused[0] != new:
+                self.log("a new version of silicon was installed, but it can't run this silicon, so the old one goes on: "
+                         + (err.strip() or said.strip())[-500:], kind="error")
+            self._refused = new, time.monotonic() + 600
+            return
         self.log("a new version of silicon was installed; restarting on it", kind="start")
         self._stopping = True
         self.close_journal()
@@ -1478,7 +1504,7 @@ class Silicon:
             self.tick(datetime.datetime.now())
             self.restart_if_updated()
             try:
-                ev = self.q.get(timeout=1)
+                ev = self.q.get(timeout=self.idle_time(datetime.datetime.now()))
             except queue.Empty:
                 if any(l["pending"] and not l["busy"] for l in self.live.values()):
                     self.check_omni()                       # omni went away with messages in line: nothing else wakes them

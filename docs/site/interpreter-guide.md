@@ -422,7 +422,7 @@ Every handler uses the same `on <event>:` form. The first word says where the ev
 | `stop` | The silicon is stopping. | Draft: name. Open: what's available inside |
 | `model_change` | An isi's model changed (failover or a carbon switching it). `event.model`, `event.session` inside. Not run for `send(..., model=)` (§9). | Draft: name. Open: full list of fields |
 | `every <duration>` | `on every 10m:` runs every 10 minutes, counted from start-up. | Decided. Draft: syntax |
-| `schedule("<cron>")` | `on schedule("0 14 * * 1-5"):` runs at those clock times, in the account's timezone (§2). | Decided. Draft: syntax |
+| `schedule("<cron>")` | `on schedule("0 14 * * 1-5"):` runs at those clock times, in the account's timezone (§2). Behind a long handler it runs up to 5 minutes late, once. | Decided. Draft: syntax |
 | `failed` | Something failed and no code was there to get the error back (below). `event.what`, `event.error`, `event.isi`, `event.session` inside. | Decided. Draft: fields |
 | `isi.<name>.failed` | The same, for one isi's runs only. | Draft |
 

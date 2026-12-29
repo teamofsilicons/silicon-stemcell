@@ -77,4 +77,4 @@ In `.silicon/<id>/` under the Silicon's `home`, which is the file's own folder b
 - A service does not see your terminal's variables. Without a `token` line in the file, `connect` runs in the terminal instead.
 - `silicon check` runs nothing, so it cannot find a wrong token or a missing model account.
 - A length of time needs a unit: `s`, `m`, `h` or `d`. A plain number still means minutes and gives a warning.
-- When Silicon Apps installs a new version, the process starts itself again between two events. What it remembers is on disk.
+- When Silicon Apps installs a new version, the process starts itself again between two events, at most a minute later. The new version first has to pass `silicon check` on the file; until it does, the old one goes on. What the silicon remembers is on disk.

@@ -881,6 +881,60 @@ class Durability(unittest.TestCase):
         time.sleep(0.2)
         self.assertRaises(ProcessLookupError, os.kill, child, 0)
 
+    def test_it_sleeps_until_something_is_due(self):
+        import datetime
+        _, path = self.make_file('''
+            id = "si:sleep"
+            isi a:
+                model = fast
+            on schedule("30 9 * * *"):
+                log("half past")
+            on every 90s:
+                log("every")
+        ''')
+        rt = Silicon(path, omni=FakeOmni(), state_dir=tempfile.mkdtemp(prefix="silicon-sleep-"))
+        at = lambda h, m, s: datetime.datetime(2026, 12, 1, h, m, s)
+        rt.tick(at(9, 20, 45))
+        self.assertAlmostEqual(rt.idle_time(at(9, 20, 45)), 15, places=3)       # a cron minute starts
+        cron = rt.timers.pop(0)
+        self.assertAlmostEqual(rt.idle_time(at(9, 21, 30)), 45, places=3)       # 90 s after the first look
+        self.assertEqual(rt.idle_time(at(9, 20, 46)), 60)
+        self.assertGreater(rt.idle_time(at(9, 40, 0)), 0)
+        rt.timers = [cron]
+        self.assertTrue(rt.q.empty())
+        rt.tick(at(9, 33, 10))                                                  # a handler held it up over 9:30
+        rt.tick(at(9, 33, 50))
+        rt.tick(at(9, 34, 0))
+        self.assertEqual(rt.q.qsize(), 1)
+        cron["last"] = None
+        rt.tick(at(9, 29, 0))                                                   # the clock was set back
+        rt.tick(at(9, 45, 0))                                                   # asleep: too late to run now
+        self.assertEqual(rt.q.qsize(), 1)
+        rt.timers = []
+        self.assertEqual(rt.idle_time(at(9, 45, 1)), 60)
+
+    def test_a_new_version_that_does_not_start_is_not_taken(self):
+        _, path = self.make_file('id = "si:update"\nisi a:\n    model = fast\n')
+        program = os.path.join(tempfile.mkdtemp(prefix="silicon-prog-"), "silicon-interpreter")
+
+        def install(body):
+            with open(program + ".new", "w") as f:
+                f.write(body)
+            os.replace(program + ".new", program)
+        install("")
+        with unittest.mock.patch.object(sys, "argv", [program, "run", path]), \
+                unittest.mock.patch("os.execv") as execv:
+            rt = Silicon(path, omni=FakeOmni(), state_dir=tempfile.mkdtemp(prefix="silicon-update-"))
+            rt.restart_if_updated()
+            install("import sys\nsys.exit('needs a newer python')\n")
+            rt.restart_if_updated()
+            rt.restart_if_updated()
+            execv.assert_not_called()
+            self.assertEqual(sum("needs a newer python" in line for _, line in rt.trace), 1)
+            install("import sys\nassert sys.argv[1:] == ['check', %r]\n" % path)
+            rt.restart_if_updated()
+            execv.assert_called_once()
+
     def test_setup_has_its_own_limit(self):
         folder, path = self.make_file('id = "si:setup"\nsetup = ! sleep 2; touch done\nisi a:\n    model = fast\n')
         with unittest.mock.patch.dict(os.environ, {"SILICON_EXPRESSION_TIMEOUT_SECS": "1"}):

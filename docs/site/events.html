@@ -74,7 +74,8 @@ the session, <code>reply.input</code> is the message that started the run, and <
 made.</p>
 
 <h2>Clock schedules</h2>
-<p>A heartbeat only wakes one isi. A schedule runs code, so it can do anything a handler can.</p>
+<p>A heartbeat only wakes one isi. A schedule runs code, so it can do anything a handler can. When a long handler is
+still running at that time, the schedule runs after it, if that is at most 5 minutes late.</p>
 <pre data-lang="silicon"><code>on every 10m:
     send(isi.watcher, "Check the deploy queue.", session="deploys")
 
