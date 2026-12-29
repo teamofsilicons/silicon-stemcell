@@ -1,4 +1,4 @@
-# Silicon 8.1.0: the silicon.yaml guide
+# Silicon 8.2.0: the silicon.yaml guide
 
 > Silicon 8 adds the `.silicon` language, documented at [docs.teamofsilicons.com](https://docs.teamofsilicons.com/). This guide is for `silicon.yaml` files, which keep working unchanged.
 
@@ -68,7 +68,7 @@ The binary installation needs `curl`, `tar`, and a SHA-256 verifier (`sha256sum`
 
 | Command | Bundled component |
 | --- | --- |
-| `silicon`, `si` | Interpreter and internal CLI, 8.1.0 |
+| `silicon`, `si` | Interpreter and internal CLI, 8.2.0 |
 | `omnid`, `silicon-omni`, `omni`, `so` | Omni 0.10.5 pinned to commit `5881a3ac7f889bd7d2d2d48f9371544025c92c91` |
 | `caddy` | Caddy 2.11.4 |
 
@@ -78,7 +78,7 @@ Accounts, permissions, remote service availability, and authenticated inference 
 
 ### Upgrading from 5.x
 
-Prepare these edits in a separate copy of your configuration while 5.x is running. Do not replace its active flow with 6.0 syntax: 5.x does not support `aggregate`, native loops/functions, or `self.error`. Stop the old interpreter before installing 8.1.0 and applying the edited configuration. These changes also apply to older configurations after their account and webhook migrations. The installer preserves YAML and does not translate it.
+Prepare these edits in a separate copy of your configuration while 5.x is running. Do not replace its active flow with 6.0 syntax: 5.x does not support `aggregate`, native loops/functions, or `self.error`. Stop the old interpreter before installing 8.2.0 and applying the edited configuration. These changes also apply to older configurations after their account and webhook migrations. The installer preserves YAML and does not translate it.
 
 1. Replace bare `{error}` in every catch with `{self.error}`. Result and error values are scoped to their `then` or `catch` branch; save a value with `var` when it is needed later.
 2. Review each send that must happen immediately or remain a separate message. Add `aggregate: false` to it; otherwise messages to the same `(isi, session_id)` are joined in order and sent when the flow finishes. An immediate send also flushes earlier queued messages for that destination.
@@ -98,7 +98,7 @@ The local event hostname now follows the account, such as `assistant.si.localhos
 
 ### Ting migration
 
-For configurations from 4.0.x or earlier, before reconnecting on 8.1.0:
+For configurations from 4.0.x or earlier, before reconnecting on 8.2.0:
 
 1. Remove `silicon.webhooks` and `silicon.webhook`. Keep application IDs under `isi.<name>.apps`; legacy `silicon.apps` remains supported. Applications publish notifications through Ting and no longer register separate interpreter webhooks.
 2. Change the flow to read `request.tings`, a list of notification objects with `id`, `type`, `data`, and `metadata`. Other JSON shapes are also accepted, but Ting publishers use the batch envelope. Use native `for` steps or CEL list helpers to process a whole batch; the [first Silicon example](#first-silicon) shows a minimal flow.
@@ -926,7 +926,7 @@ Apps that accept configuration expose `APP config set JSON`. The interpreter sen
 
 ## Privacy and local diagnostics
 
-Silicon 8.1.0 sends no telemetry. The interpreter, `silicon` and `si` CLIs, runtime, local dashboard, and documentation website do not upload usage, commands, events, logs, or session history to TOS, Space Station, or another telemetry destination. There is no telemetry client, browser tracker, ingestion endpoint, or setting that enables telemetry.
+Silicon 8.2.0 sends no telemetry. The interpreter, `silicon` and `si` CLIs, runtime, local dashboard, and documentation website do not upload usage, commands, events, logs, or session history to TOS, Space Station, or another telemetry destination. There is no telemetry client, browser tracker, ingestion endpoint, or setting that enables telemetry.
 
 Existing `silicon.space_station` configuration is ignored, and its expressions are never evaluated. Remove that field from old configurations. Old telemetry preferences, table keys, and environment variables cannot enable delivery. Old local telemetry spools are not read or uploaded. Logs and session history remain on your machine. Configured inference providers, Accounts, Apps, and Ting still receive the requests needed to perform their normal work.
 
@@ -1171,7 +1171,7 @@ Use `SILICON_APPS` to select a particular Apps executable. Use a dedicated Silic
 
 ### Contract versions
 
-| Consumer or dependency | Silicon 8.1.0 contract |
+| Consumer or dependency | Silicon 8.2.0 contract |
 | --- | --- |
 | Configuration | Complete `si:handle` identity and bare app IDs; see [7.0 migration](#upgrading-to-70). |
 | Application discovery | `APP accounts --json` with matching bare `app_id`. |

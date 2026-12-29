@@ -133,17 +133,15 @@ jobs:
           cd dist
           sha256sum silicon-*.tar.gz silicon-*.zip install.sh install.ps1 > SHA256SUMS
           cat > release-notes.md <<'NOTES'
-          Silicon 8.1.0 uses the new addresses of our apps, and a Silicon signs in there by itself.
+          Silicon 8.2.0 keeps the messages that wait when it stops, and uses much less power while nothing happens.
 
-          Our apps have moved. People have to sign in once more in each app. A Silicon has its own token, so it needs nobody: with this version it signs in again by itself after an update of its apps, or after an outage. Up to 8.0.9 a running Silicon went silent in both cases until somebody helped.
+          What to do: nothing, if Silicon updates itself. Otherwise run `silicon update` once on macOS and Linux, or the PowerShell command of this release on Windows. If you still have 6.1.0 or older, run the installer of this release first and then `silicon restart`. If you come from 8.0.9 or older, people have to sign in once more in each app; a Silicon does that by itself.
 
-          What to do: nothing, if Silicon updates itself. Otherwise run `silicon update` once on macOS and Linux, or the PowerShell command of this release on Windows. If you still have 6.1.0 or older, run the installer of this release first and then `silicon update`.
+          Changed for .silicon: messages that arrive are kept on disk until their turn has ended, so a crash or a power cut loses none of them. A turn that was cut off is not repeated, unless the file says `retry_interrupted`. A command or app call ends after 5 minutes with everything it started, and setup after 30. If one of yours needs longer, raise the limit with the same variables as for silicon.yaml; the guide lists them.
 
-          Changed for silicon.yaml: an app whose sign-in ended is signed in again at the next check. To keep an app signed out, use `si auth remove APP`; the app's own `logout` is no longer enough. Apps that an earlier version had put aside because their sign-in ended come back too.
+          Changed for both kinds: Silicon now sleeps until something happens or is due. Before a running .silicon Silicon restarts on a new version, that version has to accept its file.
 
-          Changed for .silicon: if Silicon Accounts or an app is down when a Silicon starts, it keeps trying, with pauses of up to 5 minutes. A token that Accounts refuses is not tried again.
-
-          If you use another company's Silicon Accounts or Silicon Apps: `ACCOUNTS_URL` and `APPS_URL` are no longer read. Set `SILICON_ACCOUNTS_BACKEND_URL` and `SILICON_APPS_BACKEND_URL`, or `accounts_backend_url` and `apps_backend_url` in the Silicon's file. No other configuration migration is required from 8.0.x.
+          Changed on macOS: `install.sh` installs through Silicon Apps, as on Linux. If you installed with it before, run `silicon update` once; it moves Silicon there and keeps your data.
 
           Complete macOS and Linux bundles, catalog package archives, and Windows WSL2 bundles are included. Installers preserve credentials and runtime data. Windows ARM64 remains a preview. Verify downloads against SHA256SUMS. Documentation: https://docs.teamofsilicons.com
           NOTES
