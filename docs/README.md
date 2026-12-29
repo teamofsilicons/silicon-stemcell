@@ -1,6 +1,6 @@
 # Documentation
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -10,7 +10,6 @@ Last updated: 2026-12-26
 | [GUIDE.md](GUIDE.md) | `silicon.yaml`, all commands, files and problems | people who run or build Silicons |
 | [APPS.md](APPS.md) | how Silicon is installed and published through Silicon Apps | people who publish |
 | [PUBLIC-IDENTIFIER-MIGRATION.md](PUBLIC-IDENTIFIER-MIGRATION.md) | moving to Silicon 7 | people with an old Silicon |
-| [EXTERNAL-BUGS.md](EXTERNAL-BUGS.md) | known problems in other projects | developers |
 | [DIARY.md](DIARY.md) | what changed in each version, and why | developers |
 
 [UNDERSTANDING.md](../UNDERSTANDING.md) in the main folder explains how the whole product fits together.

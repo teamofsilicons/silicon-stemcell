@@ -12,7 +12,7 @@ export DM_TELEMETRY_ENABLED=false BRIEFCASE_TELEMETRY=0 SPACE_STATION_TELEMETRY=
 fail() { printf 'silicon install: %s\n' "$*" >&2; exit 1; }
 say() { printf 'silicon install: %s\n' "$*"; }
 # Exit status 77: only a person can finish this installation (sudo for Caddy's port 80).
-# The interpreter's automatic updater does not retry such a release until someone acts.
+# Silicon Apps tries such an update again later, after up to 6 hours. Silicon 6.1.0 waits until someone acts.
 needs_person() { printf 'silicon install: %s\n' "$*" >&2; exit 77; }
 
 # Service managers and cron start with a minimal PATH; getcap and setcap live in sbin.

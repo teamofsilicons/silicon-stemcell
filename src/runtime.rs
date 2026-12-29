@@ -1558,11 +1558,6 @@ impl Runtime {
         Ok(ended)
     }
 
-    pub fn new_session(self: &Arc<Self>, caller: &Caller, options: &NewSession) -> Result<Session> {
-        let connected = self.caller_connection(caller)?;
-        self.new_session_connected(&connected, caller, options)
-    }
-
     pub(crate) fn new_session_connected(
         self: &Arc<Self>,
         connected: &Arc<Connected>,
