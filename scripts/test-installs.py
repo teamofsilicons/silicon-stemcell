@@ -155,7 +155,7 @@ class Computer:
     # Installing
 
     def install(self, version, **env):
-        """The installer of a release into the prefix, which on Linux selects the bundle."""
+        """The installer of a release into the prefix, which selects the bundle."""
         installer = self.root / f'install-{version}.sh'
         if version == NEW:
             shutil.copy(SOURCE / 'install.sh', installer)
@@ -347,9 +347,20 @@ def update_from_before_apps(version):
     c.old(version)
     c.record('before')
     done = c.silicon('update')
+    # It asks GitHub without signing in, and GitHub's own Macs share a few addresses that are often over that limit.
+    for _ in range(3):
+        if 'API rate limit exceeded' not in done.stdout:
+            break
+        time.sleep(120)
+        done = c.silicon('update')
     c.record('silicon update', done.returncode)
-    check(done.returncode == 0 and c.version() != version, 'silicon update installs the latest bundle')
-    c.record('silicon update again', c.silicon('update').returncode)
+    if 'API rate limit exceeded' in done.stdout:
+        # Only published versions take part here, and the same program runs on the other system.
+        print('NOT TESTED  silicon update installs the latest bundle: GitHub takes no more requests from this address', flush=True)
+        c.record('not tested: GitHub takes no more requests from this address')
+    else:
+        check(done.returncode == 0 and c.version() != version, 'silicon update installs the latest bundle')
+        c.record('silicon update again', c.silicon('update').returncode)
     c.end()
 
     c = Computer(f'{version}, {NEW} on GitHub')
@@ -406,10 +417,10 @@ def update_from(version):
     if int(version.split('.')[0]) < 7:
         return update_from_before_apps(version)
     update(version)
-    update(version, '0.3.4')                                    # as a bundle has it whose updater died long ago
+    update(version, '0.4.2')                                    # as a bundle has it whose updater died long ago; 0.4.2 is the oldest that knows backend.apps
 
 
-def moved(name, apps='0.3.4', home=None):
+def moved(name, apps='0.4.2', home=None):
     """A computer that ran `silicon update` from 7.0.6, which moved only `silicon` and `si`; nothing runs on it."""
     c = Computer(name, home)
     c.old('7.0.6', apps)
@@ -460,7 +471,7 @@ def reinstall():
 
     for version in ('7.0.6', '8.0.4'):
         c = Computer(f'{version} bundle moved by silicon update')
-        c.old(version, '0.3.4')
+        c.old(version, '0.4.2')
         done = c.silicon('update')
         check(done.returncode == 0, 'silicon update moves it')
         # An older package, so that there is something to bring up to date.
@@ -477,14 +488,24 @@ def reinstall():
         c.record(f'installer of {NEW}', done.returncode)
         c.end()
 
-    if not MAC:                                                 # without SILICON_PREFIX, Linux gets the package at once
-        c = Computer('unmoved 8.0.4 bundle, no SILICON_PREFIX')
-        c.old('8.0.4')
-        with c.busy(12):
-            done = c.run('sh', SOURCE / 'install.sh')
-        c.record(f'installer of {NEW}', done.returncode)
-        check(done.returncode == 0 and c.version() == current and c.on_package(), 'every command is the package now')
-        c.end()
+    c = Computer('unmoved 8.0.4 bundle, no SILICON_PREFIX')     # without it, Silicon Apps installs the package at once
+    c.old('8.0.4', '0.3.4')
+    with c.busy(12):
+        done = c.run('sh', SOURCE / 'install.sh')
+    c.record(f'installer of {NEW}', done.returncode)
+    check(done.returncode == 0 and c.version() == current and c.on_package(), 'every command is the package now')
+    c.end()
+
+    c = Computer('fresh computer, no SILICON_PREFIX')
+    for step in ('first', 'again'):
+        done = c.run('sh', SOURCE / 'install.sh')
+        check(done.returncode == 0 and c.listed(c.home).get('silicon') == current, f'{step}: Silicon Apps installs {current}')
+    check(bool(c.updaters(c.home)) and not c.prefix.exists(), 'its updater runs, and there is no bundle')
+    if MAC:
+        found = c.run('/bin/sh', '-c', '. ./.profile; command -v silicon', PATH='/usr/bin:/bin')
+        lines = (c.home / '.profile').read_text().count('.apps/bin')
+        check(found.stdout.strip() == f'{c.home}/.apps/bin/silicon' and lines == 1, 'a new shell finds it, by one line')
+    c.end()
 
 
 def strict_installer():
@@ -501,12 +522,11 @@ def strict_installer():
     check(done.returncode == 0 and 'stand-in' in done.stdout and c.on_package(), 'a moved bundle is accepted')
     c.record('the same after silicon update', done.returncode)
     c.end()
-    if not MAC:
-        c = Computer('stand-in Silicon Apps installer, no SILICON_PREFIX')
-        (c.shims / 'strict').touch()
-        done = c.run('sh', SOURCE / 'install.sh')
-        check(done.returncode == 0 and 'stand-in' in done.stdout and 'silicon' in c.listed(c.home), 'the package installs')
-        c.end()
+    c = Computer('stand-in Silicon Apps installer, no SILICON_PREFIX')
+    (c.shims / 'strict').touch()
+    done = c.run('sh', SOURCE / 'install.sh')
+    check(done.returncode == 0 and 'stand-in' in done.stdout and 'silicon' in c.listed(c.home), 'the package installs')
+    c.end()
 
 
 def restart():
@@ -554,7 +574,7 @@ DESK = 'id = anon\n\nmodels:\n    default = claude/sonnet\n\nisi a:\n    dna = "
 def dot_silicon():
     """The same for a .silicon file, which has its own interpreter and service."""
     c = Computer('.silicon file, live catalog')
-    c.old('8.0.4', '0.3.4')
+    c.old('8.0.4', '0.4.2')
     c.silicon('update')
     (c.home / 'desk.silicon').write_text(DESK)
     c.record(f'silicon check after silicon update to {c.version()}', c.silicon('check', 'desk.silicon').returncode)

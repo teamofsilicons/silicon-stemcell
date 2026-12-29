@@ -105,10 +105,6 @@ impl Config {
 
     /// Flow stays editable while a Silicon is connected; compile-time expressions are untouched.
     /// Every batch sees the file as it is now; the parse is reused only while it is unchanged.
-    pub fn load_flow(&self) -> Result<Yaml> {
-        self.load_program().map(|(flow, _)| flow)
-    }
-
     pub fn load_program(&self) -> Result<(Yaml, Yaml)> {
         program_at(&self.path, &self.home, SETTLE)
     }

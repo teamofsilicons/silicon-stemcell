@@ -1,6 +1,6 @@
 [package]
 name = "silicon"
-version = "8.1.0"
+version = "8.2.0"
 edition = "2021"
 description = "Silicon interpreter and CLI"
 license = "MIT"
@@ -31,3 +31,9 @@ path = "src/main.rs"
 [[bin]]
 name = "si"
 path = "src/si.rs"
+
+# Smaller downloads. Building a release takes a little longer.
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

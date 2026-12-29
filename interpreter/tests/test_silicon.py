@@ -379,7 +379,7 @@ class Pager(Case):
         rt = self.load("pager", self.triage(2))
         rt.feed([self.alert()])
         rt.drain()
-        self.assertEqual(rt.app_calls, [])
+        self.assertEqual(list(rt.app_calls), [])
         self.assertNotIn("open", rt.state)
         rt = self.load("pager", self.triage(1))
         rt.app_fakes["ring"] = lambda action, *a, **k: {"ok": False, "error": "no answer"}

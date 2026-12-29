@@ -1,5 +1,14 @@
 # Implementation diary
 
+### 8.2.0 — No lost messages, and a silicon that sleeps until something is due
+
+- **`.silicon`: what arrives is kept.** A message is written to `journal.jsonl` before it is handled, and stays there until its turn has ended. After a crash or a power cut the silicon asks omni what became of the turn that ran, then handles what waits. A turn that was cut off is not repeated; `retry_interrupted` changes that.
+- **Commands have an end.** A command or app call of a `.silicon` silicon stops after 5 minutes with everything it started, setup after 30, as in `silicon.yaml` and with the same variables.
+- **Sleeping instead of looking.** Both kinds wait until something happens or is due. A clock schedule missed behind a long handler runs late instead of never.
+- **An update proves itself first.** A new version has to pass `silicon check` on the file before a running silicon restarts on it.
+- **macOS installs through Silicon Apps**, as Linux does. A standalone installation moves there with one `silicon update`.
+- **Smaller:** `silicon` and `si` together went from 19.4 MB to 12.2 MB.
+
 ### 8.1.0 — New addresses, and a silicon that signs in again by itself
 
 Programs now call `backend.<app>.teamofsilicons.com`; `<app>.teamofsilicons.com` only has pages for people. Everybody has to sign in once more at the new address. A person does that by hand. A silicon has its token, so it does it alone.

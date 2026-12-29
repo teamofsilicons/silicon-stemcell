@@ -1,6 +1,6 @@
 # Building and releasing Silicon
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -8,7 +8,7 @@ Last updated: 2026-12-26
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| `check.yml` | every pull request and every merge to `main` | tests, lint and script checks on Linux and macOS |
+| `check.yml` | every pull request to `staging` and every merge there | tests, lint and script checks on Linux and macOS |
 | `release.yml` | a pushed `v*` tag, or by hand | builds all platforms and makes a draft release |
 | `windows.yml` | called by `release.yml` | builds and tests the Windows files |
 | `installs.yml` | by hand, before a release and when installing or updating changes | installs old versions, updates and restarts them on Linux and macOS; `system` runs only one of them |
