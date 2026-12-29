@@ -1,5 +1,5 @@
 """Loads a .silicon file and runs it: evaluator, isis, sessions, events, timers."""
-import ast, datetime, importlib.util, json, os, queue, re, shutil, subprocess, sys, time
+import ast, datetime, importlib.util, json, os, queue, re, shutil, subprocess, sys, threading, time
 
 from . import endpoints
 from .lang import ISI_SETTINGS, SiliconError, old_times, parse
@@ -10,8 +10,10 @@ from .values import (EMPTY, SKIP, Address, Bare, Count, Dest, Duration, Obj, Ses
 CATEGORIES = ("design", "code", "research", "fast", "economy", "open-weight")   # omni's categories.json
 RECEIVED = ("new_message", "dm.new_message", "dm.msg.received", "dm.new")
 SENT = ("message_sent", "dm.msg.sent", "dm.ack")
-SETTINGS = ("id", "token", "home", "apps", "setup", "stream", *endpoints.SETTINGS)
+SETTINGS = ("id", "token", "home", "apps", "setup", "stream", "retry_interrupted", *endpoints.SETTINGS)
 NUDGE = "This session has been running a while. If it's a good moment, start a fresh one."
+INTERRUPTED = "Your previous run was interrupted before finishing. Check what was already done before continuing."
+JOURNAL_LINES = 256     # the journal is shortened when it grows past this
 current = None          # the running Silicon, for `from silicon import send, state, log`
 
 
@@ -69,6 +71,18 @@ class Silicon:
         self.isis, self.handlers, self.models, self.app_settings, self.timers = {}, [], {}, {}, []
         self.has_models_block, self.modules, self.line, self._warned = False, {}, 0, set()
         self.q, self.live, self.ctx_session, self._failing = queue.Queue(), {}, None, False
+        # The journal: what arrived and is not finished yet, so that a restart knows it (see "journal" below).
+        self.journal = not dry                              # `silicon test` turns it off
+        self._jlock, self._jpath, self._jseq = threading.RLock(), "", 0      # the path once it is open
+        self._jlines, self._jlimit, self._jfailing = 0, JOURNAL_LINES, False
+        self._batch_jids, self._item_ids = {}, {}           # id() of a batch or a waiting message -> its number there
+        self._once_items = set()                            # id() of waiting messages that came from a `once` ting
+        self._from, self._in_once = None, False             # what is being handled: (number, part) in the journal
+        self._sent = {}                                     # (number, part) -> what it had sent before the crash
+        self._cut_turns, self._recovered = {}, False        # key -> the turn that ran when the last process ended
+        self._dm_ids = {}                                   # DMs that came since the DM cursor was last saved
+        self._stopping = False
+        self.prev_pid, self.prev_lock_mtime_ns, self.lock_mtime_ns = None, None, None
         self.tell_cmd = "silicon tell"
         self.resolver, self.routes, self.accounts = None, {}, []   # omni's own routing, once a real run has it
         self.signed_in, self.children = [], []              # apps signed in as this silicon; processes to stop with it
@@ -82,6 +96,13 @@ class Silicon:
         env = self.main.env
         self.id = str(env.get("id") or "")
         self.apps = [str(a) for a in self.as_list(env.get("apps"))]
+        env_retry = os.environ.get("SILICON_RETRY_INTERRUPTED", "").strip().lower()
+        if env_retry in ("1", "true", "yes", "on"):
+            self.retry_interrupted = True
+        elif env_retry in ("0", "false", "no", "off"):
+            self.retry_interrupted = False
+        else:
+            self.retry_interrupted = bool(env.get("retry_interrupted", False))
         home = env.get("home")
         self.home = str(home) if home and not dry else self.main.dir
         safe = re.sub(r"[^\w.-]", "_", self.id or "anon")
@@ -94,24 +115,277 @@ class Silicon:
     # ---------- files ----------
 
     def _read(self, name):
-        try:
-            with open(os.path.join(self.state_dir, name)) as f:
-                return json.load(f)
-        except (OSError, ValueError):
+        path = os.path.join(self.state_dir, name)
+        if not os.path.exists(path):
             return {}
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except OSError as e:
+            self._warn(f"{name} could not be read: {e}")
+            return {}
+        except ValueError as e:
+            return self._damaged_file(path, name, str(e))
+        if not isinstance(data, dict):
+            return self._damaged_file(path, name, f"expected a JSON object, got {type(data).__name__}")
+        return data
+
+    def _backup_path(self, path):
+        base = f"{path}.damaged-{int(self.clock())}"
+        cand, n = base, 1
+        while os.path.exists(cand):
+            cand = f"{base}-{n}"
+            n += 1
+        return cand
+
+    def _damaged_file(self, path, name, why):
+        if not self.dry:
+            backup = self._backup_path(path)
+            try:
+                os.replace(path, backup)
+                _fsync_dir(self.state_dir)
+                msg = f"{name} was damaged ({why}); kept as {os.path.basename(backup)} and started empty"
+            except OSError as e:
+                msg = f"{name} was damaged ({why}) and could not be moved aside: {e}"
+        else:
+            msg = f"{name} is damaged ({why})"
+        self._warn(msg)
+        return {}
+
+    def _warn(self, msg):
+        self.issue("warning", msg)
+        self.log(msg, kind="warning")
 
     def _write(self, name, data):
         if self.dry:
             return
         os.makedirs(self.state_dir, exist_ok=True)
-        tmp = os.path.join(self.state_dir, name + ".tmp")
-        with open(tmp, "w") as f:
+        tmp = os.path.join(self.state_dir, f"{name}.{threading.get_ident()}.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=1, default=str)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, os.path.join(self.state_dir, name))
+        _fsync_dir(self.state_dir)
 
     def save(self):
         self._write("state.json", self.state)
         self._write("sessions.json", self.sessions)
+
+    # ---------- journal ----------
+
+    # One JSON object a line, synced before what it says is acted on:
+    #   ting   {id, tings}                      arrived; `sent` lists what its handlers had sent before a crash
+    #   part   {id, part}                       one ting of several is handled
+    #   done   {id}                             all of them are
+    #   queue  {id, key, msg, models, files}    waits behind a turn (`front`: before the others)
+    #   start  {id, key, omni, msg, ..., at}    its turn starts (`once`: whoever gave it keeps it, never resend)
+    #   requeue {id}, end {id}                  that turn did not start after all; it ended
+    #   clear  {key, running}                   a stopped session's waiting messages (and its turn) are gone
+    #   dm_seen {ids}                           DMs that came after the saved cursor
+    # `by` and `part` on queue and start name the ting or turn whose handler sent it.
+
+    def open_journal(self):
+        """Take over what the last process left, and write here from now on. Only once run.lock is ours: until then
+        another copy may still be working through the same messages."""
+        with self._jlock:
+            if self._jpath or not self.journal:
+                return
+            path = os.path.join(self.state_dir, "journal.jsonl")
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    lines = f.readlines()
+            except FileNotFoundError:
+                lines = []
+            left, bad = replay(lines)
+            if bad:
+                backup = self._backup_path(path)
+                shutil.copy2(path, backup)
+                self._warn(f"journal.jsonl had {bad} damaged line(s), left out; a copy is {os.path.basename(backup)}")
+            for key in [k for k in {**left["pending"], **left["active"]} if k.split(":")[0] not in self.isis]:
+                gone = left["pending"].pop(key, [])
+                left["active"].pop(key, None)
+                self._warn(f"{len(gone)} waiting message(s) for {key} dropped: there is no such isi any more")
+            self._jseq, self._dm_ids = left["seq"], dict.fromkeys(left["dm_ids"])
+            self._rewrite_journal(left)
+            for key, entries in left["pending"].items():
+                live = self.live.setdefault(key, {"busy": False, "pending": [], "input": "", "temp": False})
+                for e in entries:
+                    item = (e["msg"], e["models"], e["files"])
+                    self._item_ids[id(item)] = e["id"]
+                    live["pending"].append(item)
+            self._cut_turns = left["active"]
+            for act in self._cut_turns.values():
+                self._sent[(act["id"], 0)] = act["sent"]
+            for tid, ting in sorted(left["tings"].items()):
+                batch = ting["tings"]
+                self._batch_jids[id(batch)] = tid
+                self._sent.update({(tid, int(i)): sent for i, sent in ting["sent"].items()})
+                self.q.put(("tings", batch))
+
+    def close_journal(self):
+        with self._jlock:
+            self._jpath, self.journal = "", False
+
+    def _rewrite_journal(self, left):
+        """Only what is still open. Replaces the file in one step, so a crash leaves the old or the new one."""
+        os.makedirs(self.state_dir, exist_ok=True)
+        path = os.path.join(self.state_dir, "journal.jsonl")
+        lines = [json.dumps(rec, separators=(",", ":"), default=str) + "\n" for rec in still_open(left, self._dm_ids)]
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.writelines(lines)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(path + ".tmp", path)
+        _fsync_dir(self.state_dir)
+        self._jpath = path
+        self._jlines, self._jlimit = len(lines), max(JOURNAL_LINES, 4 * len(lines))
+
+    def _shorten_journal(self):
+        """Between two events, never in the middle of a batch: the parts of its tings are numbered anew."""
+        with self._jlock:
+            if not self._jpath or self._jlines < self._jlimit:
+                return
+            try:
+                with open(self._jpath, encoding="utf-8", errors="replace") as f:
+                    self._rewrite_journal(replay(f.readlines())[0])
+            except OSError as e:
+                self._jlimit = self._jlines + JOURNAL_LINES     # the long one still works
+                self._warn(f"journal.jsonl could not be shortened: {e}")
+
+    def _jappend(self, op, jid=None, **rec):
+        """Write one line and wait until it is on disk. A full disk must not make the silicon deaf: it says so and
+        goes on without."""
+        self.open_journal()
+        with self._jlock:
+            if not self._jpath:
+                return None
+            if jid is None:
+                self._jseq += 1
+                jid = self._jseq
+            try:
+                with open(self._jpath, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"op": op, "id": jid, **rec}, separators=(",", ":"), default=str) + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                self._jlines += 1
+                self._jfailing = False
+            except OSError as e:
+                if not self._jfailing:
+                    self._jfailing = True
+                    self._warn(f"messages can't be saved, so a crash would lose them: {e}")
+            return jid
+
+    def _origin(self):
+        return {"by": self._from[0], "part": self._from[1]} if self._from else {}
+
+    def dm_ids(self):
+        self.open_journal()
+        with self._jlock:
+            return list(self._dm_ids)
+
+    def dm_cursor_saved(self):
+        with self._jlock:
+            self._dm_ids.clear()
+
+    def recover(self):
+        """Before the first event: settle the turns that ran when the last process ended, then send what waits."""
+        if self._recovered:
+            return
+        self._recovered = True
+        self.open_journal()
+        for key, act in list(self._cut_turns.items()):
+            self._recover_active_turn(key, act)
+            self._cut_turns.pop(key)
+        self._kick_pending()
+
+    def _recover_active_turn(self, key, act):
+        live = self.live.setdefault(key, {"busy": False, "pending": [], "input": "", "temp": False})
+        if key not in self.sessions and act.get("omni"):
+            now = act.get("at") or self.clock()
+            self.sessions[key] = {"omni": act["omni"], "created": now, "messages": 1, "nudged": False, "last": now}
+            self._write("sessions.json", self.sessions)
+        sid = act.get("omni") or self.sessions.get(key, {}).get("omni")
+        info = self._inspect_omni(sid)
+        if info is not None and info.get("busy"):
+            live.update(busy=True, input=act["msg"], temp=bool(act["models"]), turn_id=act["id"])
+            self.log(f"{key}: omni still works on the turn from before the restart; waiting for it", kind="start")
+            threading.Thread(target=self._watch_inflight, args=(key, sid, act), daemon=True).start()
+            return
+        self._apply_turn_outcome(key, act, info)
+
+    def _inspect_omni(self, sid):
+        if not sid or not hasattr(self.omni, "call"):
+            return None
+        try:
+            return self.omni.call("_omni/sessions/inspect", {"sessionId": sid})
+        except (OmniError, OSError):
+            return None
+
+    def _watch_inflight(self, key, sid, act):
+        wait = 0.2
+        while not self._stopping:
+            time.sleep(wait)
+            wait = min(wait * 1.3, 3)                       # the answer holds the whole conversation: don't ask too often
+            live = self.live.get(key)
+            if not live or live.get("turn_id") != act["id"]:
+                return
+            if not getattr(self.omni, "alive", True):       # check_omni connects again
+                continue
+            info = self._inspect_omni(sid)
+            if info is None:
+                if not getattr(self.omni, "alive", True):
+                    continue
+                self.q.put(("recovered_turn", key, act, None))
+                return
+            if not info.get("busy"):
+                self.q.put(("recovered_turn", key, act, info))
+                return
+
+    def _finish_recovered_turn(self, key, act, info):
+        live = self.live.get(key)
+        if not live or live.get("turn_id") != act["id"]:
+            return
+        self._apply_turn_outcome(key, act, info, was_watching=True)
+        self._kick_pending()
+
+    def _apply_turn_outcome(self, key, act, info, was_watching=False):
+        live = self.live.setdefault(key, {"busy": False, "pending": [], "input": "", "temp": False})
+        outcome, reply, stop, error = _turn_outcome(info.get("events") if isinstance(info, dict) else None, act)
+        if outcome == "done":
+            live.update(busy=True, input=act["msg"], temp=bool(act["models"]), turn_id=act["id"])
+            self.turn_ended(key, reply, stop, error)
+            return
+        if was_watching:
+            live["busy"] = False
+            live.pop("turn_id", None)
+        said = first_line(act["msg"])
+        if outcome == "not_started" and not act["once"]:
+            item = (act["msg"], act["models"], act["files"])
+            self._item_ids[id(item)] = act["id"]
+            self._jappend("requeue", act["id"])
+            live["pending"].insert(0, item)
+            self.log(f"{key}: omni never got this before the restart, sending it now: {said}", kind="start")
+        elif self.retry_interrupted and not act["once"]:
+            msg = act["msg"] if act["msg"].startswith(INTERRUPTED) else f"{INTERRUPTED}\n\n{act['msg']}"
+            self._queue_item(key, live, (msg, act["models"], act["files"]), front=True)
+            self._jappend("end", act["id"])
+            self.log(f"{key}: a turn was cut off by the restart, sending it again: {said}", kind="warning")
+        else:
+            self._jappend("end", act["id"])
+            self.log(f"{key}: a turn was cut off by the restart and is dropped (retry_interrupted = True sends "
+                     f"it again): {said}", kind="warning")
+
+    def _kick_pending(self):
+        for key, live in list(self.live.items()):
+            if not live["busy"] and live["pending"]:
+                isi, sess = key.split(":", 1)
+                nxt = live["pending"].pop(0)
+                try:
+                    self._start(key, nxt)
+                except (OmniError, SiliconError, OSError) as e:
+                    live["pending"].insert(0, nxt)
+                    self.fail(f"isi {isi}", str(e), isi, sess)
 
     def log(self, *parts, kind="log"):
         line = " ".join(text(p) for p in parts)
@@ -261,6 +535,8 @@ class Silicon:
             self.issue("error", "stream needs the silicon's own id: an anon silicon can't own a Stream room")
         if self.app_settings.get("silicon-stream", {"activity": "off"}) != {"activity": "off"}:
             self.issue("error", "app silicon-stream: the only thing to write here is 'activity = off'")
+        if "retry_interrupted" in self.main.env and not isinstance(self.main.env["retry_interrupted"], bool):
+            self.issue("error", "retry_interrupted must be True or False")
 
     def check_unit(self, what, v, line, file):
         """A plain number where a length of time goes counts as minutes, as it always has. It works, and says so."""
@@ -757,29 +1033,50 @@ class Silicon:
         self.log(f"send failed: no account in omni has the model '{name}'", kind="error")
         return result(f"no account in omni has the model '{name}'")
 
+    def _new_session(self, isi, key):
+        spec = self.isis[isi]
+        sid = self.omni.new_session(key, self.dna(spec), self.resolve_models(spec["model"]), self.home,
+                                    {k: v for k, v in spec["options"].items() if k != "refresh"})
+        rec = self.sessions[key] = {"omni": sid, "created": self.clock(), "messages": 0, "nudged": False,
+                                    "last": self.clock()}
+        self._write("sessions.json", self.sessions)
+        return rec
+
+    def _queue_item(self, key, live, item, front=False):
+        if self._in_once:
+            self._once_items.add(id(item))
+        else:
+            self._item_ids[id(item)] = self._jappend("queue", key=key, msg=item[0], models=item[1], files=item[2],
+                                                     front=front, **self._origin())
+        live["pending"].insert(0 if front else len(live["pending"]), item)
+
     def deliver(self, isi, sess, message, models=None, files=None, on_busy="queue"):
         key = f"{isi}:{sess}"
         live = self.live.setdefault(key, {"busy": False, "pending": [], "input": "", "temp": False})
+        if [key, message] in self._sent.get(self._from, []):
+            self._sent[self._from].remove([key, message])
+            return result()                                 # its handler runs again after a crash; this went out before
         try:
-            rec = self.sessions.get(key)
-            if not rec:
-                spec = self.isis[isi]
-                sid = self.omni.new_session(key, self.dna(spec), self.resolve_models(spec["model"]), self.home,
-                                            {k: v for k, v in spec["options"].items() if k != "refresh"})
-                rec = self.sessions[key] = {"omni": sid, "created": self.clock(), "messages": 0, "nudged": False,
-                                            "last": self.clock()}
+            rec = self.sessions.get(key) or self._new_session(isi, key)
             item = (message, models, files or [])
-            if live["busy"]:
+            if live["busy"] or (live["pending"] and on_busy != "note"):
                 if on_busy == "note":
                     self.omni.inject(rec["omni"], message)
                     self.log(f"{key} <- (note) {first_line(message)}", kind="send")
                     return result()
-                if on_busy == "interrupt":
-                    live["pending"].insert(0, item)
-                    self.omni.cancel(rec["omni"])
-                else:
-                    live["pending"].append(item)
-                self.log(f"{key} <- ({'interrupting' if on_busy == 'interrupt' else 'queued'}) {first_line(message)}", kind="send")
+                front = on_busy == "interrupt"
+                self._queue_item(key, live, item, front=front)
+                if live["busy"]:
+                    if front:
+                        self.omni.cancel(rec["omni"])
+                    self.log(f"{key} <- ({'interrupting' if front else 'queued'}) {first_line(message)}", kind="send")
+                    return result()
+                nxt = live["pending"].pop(0)
+                try:
+                    self._start(key, nxt)
+                except (OmniError, SiliconError, OSError) as e:     # this one is in line, so its send did not fail
+                    live["pending"].insert(0, nxt)
+                    self.log(f"{key} can't go on yet: {e}", kind="error")
                 return result()
             self._start(key, item)
         except (OmniError, SiliconError, OSError) as e:
@@ -789,17 +1086,35 @@ class Silicon:
 
     def _start(self, key, item):
         message, models, files = item
-        rec, live = self.sessions[key], self.live[key]
         isi = key.split(":")[0]
+        rec = self.sessions.get(key) or self._new_session(isi, key)
+        live = self.live.setdefault(key, {"busy": False, "pending": [], "input": "", "temp": False})
         if models:
             self.omni.set_models(rec["omni"], models)
         elif live["temp"]:
             self.omni.set_models(rec["omni"], self.resolve_models(self.isis[isi]["model"]))
-        live.update(busy=True, input=message, temp=bool(models))
+        waited, mid = id(item) in self._item_ids, self._item_ids.get(id(item))
+        once = id(item) in self._once_items or (self._in_once and not waited)
+        prev = (live["busy"], live["input"], live["temp"], live.get("turn_id"), rec["messages"], rec["last"])
+        mid = self._jappend("start", mid, key=key, omni=rec["omni"], msg=message, models=models, files=files,
+                            at=time.time(), once=once, **({} if waited else self._origin()))
+        live.update(busy=True, input=message, temp=bool(models), turn_id=mid)
         rec["messages"] += 1
         rec["last"] = self.clock()
         self.log(f"{key} <- {first_line(message)}" + (f"  [model {', '.join(models)}]" if models else ""), kind="send")
-        self.omni.prompt(rec["omni"], message, files, lambda reply, stop, error: self.q.put(("turn", key, reply, stop, error)))
+        try:
+            self.omni.prompt(rec["omni"], message, files,
+                             lambda reply, stop, error: self.q.put(("turn", key, reply, stop, error)))
+        except Exception:
+            live.update(busy=prev[0], input=prev[1], temp=prev[2], turn_id=prev[3])
+            rec["messages"], rec["last"] = prev[4], prev[5]
+            self._jappend("requeue" if waited else "end", mid)
+            raise
+        self._forget(item)
+
+    def _forget(self, item):
+        self._item_ids.pop(id(item), None)
+        self._once_items.discard(id(item))
 
     def _hist(self, key):
         return os.path.join(self.state_dir, "history", re.sub(r"[^\w.:-]", "_", key) + ".txt")
@@ -817,7 +1132,12 @@ class Silicon:
         key = f"{isi}:{sess}"
         if error or key not in self.sessions:
             return result(error or f"{key} has no session yet")
-        self.live.get(key, {}).get("pending", []).clear()
+        pending = self.live.get(key, {}).get("pending", [])
+        if pending:
+            for item in pending:
+                self._forget(item)
+            pending.clear()
+            self._jappend("clear", key=key)
         if self.live.get(key, {}).get("busy"):
             self.omni.cancel(self.sessions[key]["omni"])
         return result()
@@ -832,6 +1152,8 @@ class Silicon:
             os.replace(self._hist(key), self._hist(key) + f".archived-{int(self.clock())}")
         self.sessions.pop(key, None)
         self.live.pop(key, None)
+        self._jappend("clear", key=key, running=True)
+        self._write("sessions.json", self.sessions)
         self.log(f"{key} restarted", kind="session")
         return result()
 
@@ -894,7 +1216,18 @@ class Silicon:
 
     def feed(self, tings):
         """Tings arriving from apps, as Ting delivers them: a list of {type, data}."""
-        self.q.put(("tings", tings if isinstance(tings, list) else [tings]))
+        batch = list(tings) if isinstance(tings, list) else [tings]
+        keep = [t for t in batch if not _is_once(t)]
+        if keep and self.journal:
+            self.open_journal()
+            with self._jlock:
+                for t in keep:
+                    if isinstance(t, dict) and t.get("id") and str(t.get("type", "")).split(">")[-1] in RECEIVED + SENT:
+                        self._dm_ids[str(t["id"])] = None
+                while len(self._dm_ids) > 1000:             # nobody saves a cursor when dm's own watch is not used
+                    self._dm_ids.pop(next(iter(self._dm_ids)))
+                self._batch_jids[id(batch)] = self._jappend("ting", tings=keep)
+        self.q.put(("tings", batch))
 
     def handler(self, kind, what=None):
         if kind == "ting":
@@ -947,23 +1280,43 @@ class Silicon:
         self._omni_retry = 0
         self.log("omni went away; connected to it again", kind="start")
         self.ask_omni()                                     # an updated omni may route differently
+        self._kick_pending()
 
     def step(self, ev):
+        if not self._recovered:
+            self.recover()
         self.check_omni()
         kind = ev[0]
         if kind == "tings":
-            tings = [self.make_ting(t) for t in ev[1]]
-            batch = self.handler("tings", "")
-            if batch:
-                return self.run_handler(batch, {"tings": tings})
-            for t in tings:
-                h = self.handler("ting", t["name"])
-                if h:
-                    self.run_handler(h, {"ting": t}, str(t["by"]))
-                else:
-                    self.log(f"no handler for ting {t['type']}, dropped", kind="warning")
+            raw_list = ev[1]
+            tid = self._batch_jids.pop(id(raw_list), None)
+            batch, part = self.handler("tings", ""), 0
+            for raw in [None] if batch else raw_list:
+                once = all(map(_is_once, raw_list)) if batch else _is_once(raw)
+                self._from, self._in_once = None if once or tid is None else (tid, part), once
+                try:
+                    if batch:
+                        self.run_handler(batch, {"tings": [self.make_ting(t) for t in raw_list]})
+                    else:
+                        t = self.make_ting(raw)
+                        h = self.handler("ting", t["name"])
+                        if h:
+                            self.run_handler(h, {"ting": t}, str(t["by"]))
+                        else:
+                            self.log(f"no handler for ting {t['type']}, dropped", kind="warning")
+                finally:
+                    self._sent.pop(self._from, None)
+                    self._from, self._in_once = None, False
+                if tid is not None and not once:
+                    if len(raw_list) > 1 and not batch:
+                        self._jappend("part", tid, part=part)
+                    part += 1
+            if tid is not None:
+                self._jappend("done", tid)
         elif kind == "turn":
             self.turn_ended(*ev[1:])
+        elif kind == "recovered_turn":
+            self._finish_recovered_turn(*ev[1:])
         elif kind == "timer":
             t = ev[1]
             if t["kind"] == "heartbeat":
@@ -981,6 +1334,7 @@ class Silicon:
             h = self.handler("runtime", ev[1])
             if h:
                 self.run_handler(h, {"event": deep(ev[2])}, ev[2].get("session"))
+        self._shorten_journal()
 
     def turn_ended(self, key, reply, stop, error):
         live, rec = self.live.get(key), self.sessions.get(key)
@@ -988,10 +1342,14 @@ class Silicon:
             return          # restarted while it ran
         isi, sess = key.split(":", 1)
         live["busy"] = False
+        turn_id = live.pop("turn_id", None)
         if not self.dry:
-            os.makedirs(os.path.dirname(self._hist(key)), exist_ok=True)
-            with open(self._hist(key), "a") as f:
+            hist = self._hist(key)
+            os.makedirs(os.path.dirname(hist), exist_ok=True)
+            with open(hist, "a", encoding="utf-8") as f:
                 f.write(f"user: {live['input']}\n\n{isi}: {reply}\n\n")
+                f.flush()
+                os.fsync(f.fileno())
         if error or stop not in ("end_turn", "cancelled"):
             self.fail(f"isi {isi}", error or f"the run stopped: {stop}", isi, sess)
         elif stop == "end_turn":
@@ -999,18 +1357,27 @@ class Silicon:
             h = self.handler("isi", (isi, "reply"))
             if h:
                 r = Obj(text=reply, json=deep(find_json(reply)), session=sess, input=live["input"], files=[], isi=Dest(isi))
-                self.run_handler(h, {"reply": r}, sess)
+                self._from = (turn_id, 0) if turn_id is not None else None
+                try:
+                    self.run_handler(h, {"reply": r}, sess)
+                finally:
+                    self._sent.pop(self._from, None)
+                    self._from = None
             ns = self.isis[isi]["new_session"]
             if ns and not rec["nudged"] and key in self.sessions:
                 age = (self.clock() - rec["created"]) / 60
                 when = ns[0] if isinstance(ns[0], tuple) else (ns[0], 0)
                 if age >= when[0] and rec["messages"] >= when[1]:
                     rec["nudged"] = True
-                    live["pending"].append((f"{NUDGE}\n{text(ns[1])}", None, []))
+                    self._queue_item(key, live, (f"{NUDGE}\n{text(ns[1])}", None, []))
+        if turn_id is not None:
+            self._jappend("end", turn_id)
         if key in self.live and live["pending"] and not live["busy"]:
+            nxt = live["pending"].pop(0)
             try:
-                self._start(key, live["pending"].pop(0))
-            except (OmniError, OSError) as e:
+                self._start(key, nxt)
+            except (OmniError, SiliconError, OSError) as e:
+                live["pending"].insert(0, nxt)
                 self.fail(f"isi {isi}", str(e), isi, sess)
         self.save()
 
@@ -1033,6 +1400,8 @@ class Silicon:
 
     def drain(self, timeout=10):
         """Handle events until nothing is left to do."""
+        if not self._recovered:
+            self.recover()
         end = time.time() + timeout
         while True:
             try:
@@ -1071,9 +1440,12 @@ class Silicon:
     def restart_if_updated(self):
         """Silicon Apps replaces the program when an update arrives. Start again on the new one, between runs.
         Sessions, state and the DM cursor are on disk, so nothing is lost."""
-        if self._stamp() in (None, self.program) or any(s["busy"] for s in self.live.values()) or not self.q.empty():
+        if self._stamp() in (None, self.program) or not self.q.empty() or any(
+                l["busy"] or l["pending"] for l in self.live.values()):
             return
         self.log("a new version of silicon was installed; restarting on it", kind="start")
+        self._stopping = True
+        self.close_journal()
         for child in self.children:
             child.terminate()
         endpoints.forget()
@@ -1095,17 +1467,23 @@ class Silicon:
         self.resolver, self.routes = resolver, {}
 
     def run_forever(self):
+        if not self._recovered:
+            self.recover()
         while True:
             self.tick(datetime.datetime.now())
             self.restart_if_updated()
             try:
                 ev = self.q.get(timeout=1)
             except queue.Empty:
+                if any(l["pending"] and not l["busy"] for l in self.live.values()):
+                    self.check_omni()                       # omni went away with messages in line: nothing else wakes them
                 continue
             if ev[0] == "stop":
+                self._stopping = True
                 h = self.handler("runtime", "stop")
                 if h:
                     self.run_handler(h, {"event": Obj()})
+                self.close_journal()
                 return
             self.step(ev)
 
@@ -1183,6 +1561,133 @@ class Silicon:
 
 
 ISI = IsiSpace()
+
+
+def _fsync_dir(path):
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def _is_once(raw):
+    return isinstance(raw, dict) and isinstance(raw.get("once"), list)
+
+
+def _blocks_text(blocks):
+    return "".join(b.get("text", "") for b in (blocks or []) if isinstance(b, dict) and b.get("type") == "text")
+
+
+def _parse_iso(ts):
+    if not isinstance(ts, str) or not ts:
+        return None
+    try:
+        # Python 3.9 reads only three or six digits after the second; whole seconds are enough here
+        return datetime.datetime.fromisoformat(re.sub(r"\.\d+", "", ts).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _turn_outcome(events, act):
+    """What became of a turn the last process started, from omni's record of the session: ('done', reply, stop, error),
+    'not_started' (omni never got it) or 'cut_off' (no end, or nothing known)."""
+    if not isinstance(events, list):
+        return "cut_off", None, None, None
+    events = [e for e in events if isinstance(e, dict)]
+    asked = [i for i, e in enumerate(events) if e.get("type") == "user" and not e.get("injected")]
+    for n in range(len(asked) - 1, -1, -1):                 # not only the last: an older version may have run since
+        e = events[asked[n]]
+        at = _parse_iso(e.get("at"))
+        if at is not None and at < int(act["at"]):               # both read this machine's clock
+            break
+        if _blocks_text(e.get("blocks")).strip() != act["msg"].strip():
+            continue
+        turn = events[asked[n] + 1:asked[n + 1] if n + 1 < len(asked) else None]
+        end = next((t for t in turn if t.get("type") == "turn_end"), None)
+        if end is None:
+            return "cut_off", None, None, None
+        stop = end.get("stop_reason") or "end_turn"
+        errors = [t.get("message") for t in turn if t.get("type") == "error"]
+        # An error before a good end was omni moving on to the next model.
+        return ("done", "".join(_blocks_text(t.get("blocks")) for t in turn if t.get("type") == "text"), stop,
+                errors[-1] if errors and stop not in ("end_turn", "cancelled") else None)
+    return "not_started", None, None, None
+
+
+def replay(lines):
+    """What a journal says is still open, and how many of its lines could not be read."""
+    tings, pending, active, dm_ids, seq, bad = {}, {}, {}, {}, 0, 0
+
+    def came_from(rec):                                     # the ting or turn whose handler sent this
+        origin = tings.get(rec.get("by")) or next((a for a in active.values() if a["id"] == rec.get("by")), None)
+        if origin:
+            sent = origin["sent"]
+            (sent if isinstance(sent, list) else sent.setdefault(str(rec["part"]), [])).append([rec["key"], rec["msg"]])
+
+    def drop(jid):
+        for key in list(pending):
+            pending[key] = [e for e in pending[key] if e["id"] != jid]
+
+    for line in lines:
+        try:
+            rec = json.loads(line)
+            op, jid = rec["op"], int(rec["id"])
+            if op == "ting":
+                tings[jid] = {"tings": list(rec["tings"]), "sent": dict(rec.get("sent") or {}), "parts": set()}
+            elif op == "part":
+                if jid in tings:
+                    tings[jid]["parts"].add(int(rec["part"]))
+            elif op == "done":
+                tings.pop(jid, None)
+            elif op in ("queue", "start"):
+                entry = {"id": jid, "msg": str(rec["msg"]), "models": rec.get("models"), "files": rec.get("files") or []}
+                came_from(rec)
+                if op == "queue":
+                    line_up = pending.setdefault(rec["key"], [])
+                    line_up.insert(0 if rec.get("front") else len(line_up), entry)
+                else:
+                    drop(jid)
+                    active[rec["key"]] = {**entry, "omni": rec.get("omni") or "", "at": float(rec.get("at") or 0),
+                                          "once": bool(rec.get("once")), "sent": list(rec.get("sent") or [])}
+            elif op in ("requeue", "end"):
+                for key in [k for k, a in active.items() if a["id"] == jid]:
+                    entry = active.pop(key)
+                    if op == "requeue":
+                        pending.setdefault(key, []).insert(0, {k: entry[k] for k in ("id", "msg", "models", "files")})
+            elif op == "clear":
+                pending.pop(rec["key"], None)
+                if rec.get("running"):
+                    active.pop(rec["key"], None)
+            elif op == "dm_seen":
+                dm_ids.update(dict.fromkeys(rec["ids"]))
+            seq = max(seq, jid)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            bad += bool(line.strip())
+    for ting in tings.values():                             # leave out the parts that are handled, number the rest anew
+        handled = ting.pop("parts")
+        rest = [i for i in range(len(ting["tings"])) if i not in handled]
+        ting["tings"] = [ting["tings"][i] for i in rest]
+        ting["sent"] = {str(n): ting["sent"][str(i)] for n, i in enumerate(rest) if str(i) in ting["sent"]}
+        dm_ids.update(dict.fromkeys(str(t["id"]) for t in ting["tings"] if isinstance(t, dict) and t.get("id")))
+    return {"tings": {k: t for k, t in tings.items() if t["tings"]}, "pending": {k: p for k, p in pending.items() if p},
+            "active": active, "dm_ids": dm_ids, "seq": seq}, bad
+
+
+def still_open(left, dm_ids):
+    """The shortest journal that says the same as `left`, as replay() gives it."""
+    if dm_ids:
+        yield {"op": "dm_seen", "id": 0, "ids": list(dm_ids)}
+    for jid, ting in left["tings"].items():
+        yield {"op": "ting", "id": jid, "tings": ting["tings"], "sent": ting["sent"]}
+    for key, act in left["active"].items():
+        yield {"op": "start", "key": key, **act}
+    for key, entries in left["pending"].items():
+        for e in entries:
+            yield {"op": "queue", "key": key, **e}
 
 
 def assigned(body):

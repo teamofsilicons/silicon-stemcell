@@ -42,6 +42,7 @@ It should read like config, even to a non-dev.
 | `apps` | list of app ids | `[]` | Apps every isi in the silicon can use. | Decided |
 | `stream` | list of accounts `["c:ana", "si:ops"]`, or `everyone` | none: only public activity is streamed | Who may watch everything the silicon does, live on Silicon Stream (below). | Draft |
 | `accounts_backend_url`, `apps_backend_url` | text: an `https://` address | our Accounts and Apps | Another company's Silicon Accounts or Silicon Apps. `--accounts-backend-url` and `--apps-backend-url` come first, then `$SILICON_ACCOUNTS_BACKEND_URL` and `$SILICON_APPS_BACKEND_URL`, then this line. A token is never sent to another Accounts than the one that accepted it | Draft |
+| `retry_interrupted` | `True` or `False` | `False` | Hand over again a turn that was cut off mid-flight when the silicon stopped, with a note to check what was already done. Default drops and logs it. `$SILICON_RETRY_INTERRUPTED` overrides it | Draft |
 
 **Signing in.** At its start, a silicon with a token signs in to Silicon Accounts and to its apps. What can't sign in then,
 because a server is down or there is no network, is tried again until it can: after about 5 seconds, then with growing
@@ -368,6 +369,15 @@ like any setting a model doesn't support. (Decided)
 | `on_busy="interrupt"`, `stop(...)` | `session/cancel` |
 | `fork(...)` | `_omni/sessions/fork` |
 | An isi asks to use a tool | Always allowed: approval lives in the prompt (§13) |
+
+**After a crash.** Incoming tings, queued messages and active turns are written to `journal.jsonl` and synced before
+delivery; `state.json` and `sessions.json` are synced on every write, and damaged JSON files are moved aside as
+`*.damaged-<time>` and reported instead of overwritten. On restart, the interpreter asks omni (`_omni/sessions/inspect`)
+about any turn that was running: turns still running in omni finish first, turns that finished in omni while the silicon
+was away run their reply handler, and waiting messages are delivered in order. A turn truly cut off without finishing in
+omni is dropped and logged by default (`retry_interrupted = True` resends it with a note to check what was done). The DM
+watcher keeps its own cursor (`dm-cursor.json`) updated only after messages reach the journal, so unread lines in the
+pipe are not lost.
 
 **When omni goes away.** If the omni daemon stops while the silicon runs (omni was updated, or it died), the runs
 in flight fail (`on isi.<name>.failed`). Before it handles the next event, the interpreter starts the installed

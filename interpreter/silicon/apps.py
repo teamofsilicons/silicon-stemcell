@@ -397,27 +397,95 @@ def end_when_replaced(p, exe, was, every=10):
     threading.Thread(target=look, daemon=True).start()
 
 
+DM_CURSOR_FILE = "dm-cursor.json"
+DM_CURSOR_MAX_AGE = 23 * 3600    # DM sync cursors expire after 24h unused; use dm's own if older
+
+
+def _load_dm_cursor(rt, me):
+    """Our own DM cursor, if it is fresh and wasn't made stale by an older version running in between."""
+    if not hasattr(rt, "_read"):
+        return None, 0.0, []
+    saved = rt._read(DM_CURSOR_FILE)
+    cursor = saved.get("cursor")
+    saved_at = float(saved.get("saved_at") or 0.0)
+    if not isinstance(cursor, str) or not cursor or saved.get("me") != me:
+        return None, 0.0, []
+    if time.time() - saved_at >= DM_CURSOR_MAX_AGE:
+        return None, 0.0, []
+    lock_mtime = getattr(rt, "lock_mtime_ns", None)
+    prev_pid = getattr(rt, "prev_pid", None)
+    prev_mtime = getattr(rt, "prev_lock_mtime_ns", None)
+    same_run = lock_mtime is not None and saved.get("pid") == os.getpid() and saved.get("lock_mtime_ns") == lock_mtime
+    same_prev = prev_pid is not None and saved.get("pid") == prev_pid and saved.get("lock_mtime_ns") == prev_mtime
+    if not (same_run or same_prev):
+        return None, 0.0, []
+    seen = [str(x) for x in (saved.get("seen") or []) if x]
+    return cursor, saved_at, seen
+
+
 def watch_dm(rt, exe, home, me, sign_in=lambda: None, retry=30):
     """Feeds `dm inbox --watch` to the silicon as tings. When the inbox ends (network, sign-in, an update of dm), it
-    starts again after `retry` seconds, later more. DM keeps the cursor, so messages sent meanwhile arrive then."""
-    seen, now, waits = set(), [], pauses(retry)
+    starts again after `retry` seconds, later more. Persists our own cursor after messages are journaled so lines
+    still in the pipe are never lost on a kill or update."""
+    cursor, cursor_at, saved_seen = _load_dm_cursor(rt, me)
+    seen_order = list(saved_seen)
+    if hasattr(rt, "dm_ids"):
+        seen_order += [i for i in rt.dm_ids() if i not in saved_seen]
+    seen, now, waits = set(seen_order), [], pauses(retry)
     atexit.register(lambda: [p.terminate() for p in now])   # the inbox must not outlive the silicon
-    while True:
-        was, began = stamp(exe), time.monotonic()
-        with subprocess.Popen([exe, "inbox", "--watch", "--mark-delivered", "--json"], stdout=subprocess.PIPE, text=True,
+
+    def save_cursor(c):
+        nonlocal cursor, cursor_at
+        if getattr(rt, "_stopping", False) or not hasattr(rt, "_write"):
+            return                                          # what came last may not be in the journal any more
+        cursor, cursor_at = c, time.time()
+        try:
+            rt._write(DM_CURSOR_FILE, {"cursor": c, "saved_at": cursor_at, "pid": os.getpid(),
+                                       "lock_mtime_ns": getattr(rt, "lock_mtime_ns", None),
+                                       "me": me, "seen": seen_order[-500:]})
+        except OSError as e:                                # a full disk: dm's own cursor still carries on
+            rt.log(f"the DM cursor could not be saved: {e}", kind="warning")
+
+    while not getattr(rt, "_stopping", False):
+        was, began, got_output = stamp(exe), time.monotonic(), False
+        cmd = [exe, "inbox", "--watch", "--mark-delivered", "--json"]
+        used_cursor = bool(cursor and time.time() - cursor_at < DM_CURSOR_MAX_AGE)
+        if used_cursor:
+            cmd += ["--cursor", cursor]
+        else:
+            cursor = None
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True,
                               stderr=subprocess.DEVNULL, env={**os.environ, "SILICON_HOME": home}) as p:
             now[:] = [p]
             rt.children.append(p)
             end_when_replaced(p, exe, was)
             for raw in p.stdout:
+                got_output = True
                 try:
-                    ting = dm_ting(json.loads(raw), me)
+                    obj = json.loads(raw)
                 except ValueError:
                     continue
+                if isinstance(obj, dict) and obj.get("type") in ("cursor", "start", "reset"):
+                    c = obj.get("cursor")
+                    if isinstance(c, str) and c:
+                        save_cursor(c)
+                        if obj.get("type") in ("cursor", "reset") and hasattr(rt, "dm_cursor_saved"):
+                            rt.dm_cursor_saved()
+                    continue
+                ting = dm_ting(obj, me)
                 if ting and ting["id"] not in seen:         # the feed is at-least-once
-                    seen.add(ting["id"])
+                    if ting["id"]:
+                        seen.add(ting["id"])
+                        seen_order.append(ting["id"])
+                        if len(seen_order) > 2000:
+                            seen.discard(seen_order.pop(0))
                     rt.feed([ting])
-        rt.children.remove(p)
+        if p in rt.children:
+            rt.children.remove(p)
+        if getattr(rt, "_stopping", False):
+            return
+        if used_cursor and not got_output and p.returncode:
+            cursor = None                                   # don't loop if dm rejected --cursor
         if time.monotonic() - began >= HELD:
             waits = pauses(retry)
         wait = next(waits)

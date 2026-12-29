@@ -236,8 +236,12 @@ class FakeOmni:
         self.calls.append(("new", title, models))
         return sid
 
+    def _session(self, sid):
+        return self.sessions.setdefault(sid, {"id": sid, "title": sid, "system_prompt": "", "models": [],
+                                             "isi": sid.split(":")[0], "history": []})
+
     def prompt(self, sid, text, files, done):
-        s = self.sessions[sid]
+        s = self._session(sid)
         s["history"].append(text)
         self.calls.append(("prompt", s["title"], text))
         try:
@@ -253,18 +257,18 @@ class FakeOmni:
         self.running.pop(sid)(text, stop, None)
 
     def inject(self, sid, text):
-        self.calls.append(("inject", self.sessions[sid]["title"], text))
+        self.calls.append(("inject", self._session(sid)["title"], text))
 
     def cancel(self, sid):
-        self.calls.append(("cancel", self.sessions[sid]["title"]))
+        self.calls.append(("cancel", self._session(sid)["title"]))
         if sid in self.running:
             self.finish(sid, "", "cancelled")
 
     def set_models(self, sid, models):
-        self.calls.append(("models", self.sessions[sid]["title"], models))
+        self.calls.append(("models", self._session(sid)["title"], models))
 
     def fork(self, sid, title=None):
         new = f"fake-{len(self.sessions) + 1}"
-        self.sessions[new] = dict(self.sessions[sid], id=new, title=title or self.sessions[sid]["title"],
-                                  history=list(self.sessions[sid]["history"]))
+        self.sessions[new] = dict(self._session(sid), id=new, title=title or self._session(sid)["title"],
+                                  history=list(self._session(sid)["history"]))
         return new

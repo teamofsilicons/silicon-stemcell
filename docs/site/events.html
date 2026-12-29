@@ -94,6 +94,14 @@ on isi.writer.failed:
 </code></pre>
 <p>With no <code>on failed:</code> handler, failures are only logged.</p>
 
+<h2>After a crash</h2>
+<p>Incoming tings and messages waiting behind a busy isi are saved to disk before they run and removed once their turn
+ends. If the silicon stops unexpectedly, it checks omni on restart, lets any turn still running in omni finish first,
+and delivers the waiting messages in order. A turn that was cut off mid-flight without finishing in omni is dropped and
+logged by default; set <code>retry_interrupted = True</code> (or <code>SILICON_RETRY_INTERRUPTED=1</code>) to hand it
+over again with a note to check what was already done. Damaged state files are kept aside as
+<code>*.damaged-&lt;time&gt;</code> and reported rather than silently overwritten.</p>
+
 <h2>The silicon itself</h2>
 <table>
 <thead><tr><th>Event</th><th>Runs when</th></tr></thead>

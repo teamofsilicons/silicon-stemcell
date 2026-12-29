@@ -1,6 +1,6 @@
 # The .silicon interpreter
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -13,7 +13,7 @@ Each running `.silicon` file is one process. It is separate from the [silicon.ya
 | `silicon/` | the program |
 | `silicon/template/` | the files `silicon init` copies |
 | `silicons/` | five complete example Silicons |
-| `tests/` | the tests, and a stand-in for Omni |
+| `tests/` | the tests, a stand-in for Omni, and `omni-mock/` for trying a real Omni |
 
 ## How it works
 
@@ -54,6 +54,7 @@ A file's settings are described on [docs.teamofsilicons.com](https://docs.teamof
 | `OMNI_HOME` | Omni's folder, `~/.omni` by default |
 | `SILICON_HOME` | where to look for `.apps/bin`, your home folder by default |
 | `SILICON_APPS_NO_DAEMON=1` | do not start the updater of Silicon Apps |
+| `SILICON_RETRY_INTERRUPTED=1` | resend a turn that was cut off when the silicon stopped (default: off, dropped and logged) |
 
 [endpoints.py](silicon/endpoints.py) holds every teamofsilicons.com address. Accounts and the apps are called only through their own commands, so a backend is named to them only when somebody chose one: by `--accounts-backend-url` or `--apps-backend-url`, then `SILICON_ACCOUNTS_BACKEND_URL` or `SILICON_APPS_BACKEND_URL`, then the file. It listens on `127.0.0.1` on a free port: `POST /tell` is for one ISI writing to another, and any other `POST` is taken as Ting events.
 
@@ -61,7 +62,9 @@ A file's settings are described on [docs.teamofsilicons.com](https://docs.teamof
 
 In `.silicon/<id>/` under the Silicon's `home`, which is the file's own folder by default:
 
-- `state.json`, `sessions.json`, `models.json`: what the Silicon remembers, its sessions and the chosen models
+- `state.json`, `sessions.json`, `models.json`: what the Silicon remembers, its sessions and the chosen models. Synced on every write; a damaged file is moved aside as `*.damaged-<time>` and reported instead of overwritten
+- `journal.jsonl`: append-only log of arrived tings, waiting messages and running turns, compacted when idle so waiting messages survive a crash
+- `dm-cursor.json`: last DM inbox cursor saved after its messages reached `journal.jsonl`
 - `history/`: one text file for each session
 - `home/`: the sign-ins of Accounts and the apps. Another company's Accounts gets its own `home-…` folder
 - `accounts.json`: which Accounts accepted which token, as a fingerprint
