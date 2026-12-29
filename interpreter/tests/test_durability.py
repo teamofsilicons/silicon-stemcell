@@ -862,7 +862,8 @@ class Durability(unittest.TestCase):
             f.write("#!/bin/sh\nsleep 300\n")
         os.chmod(os.path.join(folder, "dm"), 0o755)
         env = {"SILICON_EXPRESSION_TIMEOUT_SECS": "1", "PATH": folder + os.pathsep + os.environ["PATH"]}
-        with unittest.mock.patch.dict(os.environ, env):
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch("sys.stdin", unittest.mock.Mock(isatty=lambda: True)):
             rt = Silicon(path, omni=FakeOmni(), state_dir=tempfile.mkdtemp(prefix="silicon-hang-"))
             began = time.time()
             for m in ("hang", "app", "background", "next"):

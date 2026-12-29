@@ -1604,14 +1604,15 @@ def run_tool(cmd, kind, **more):
     """Run a command to its end: (exit code, output, errors). At its time limit it is stopped with everything it
     started, since no message and no timer is handled meanwhile."""
     limit = time_limit(kind)
-    own = not (sys.stdin and sys.stdin.isatty())            # in a terminal it stays in front, so that it can ask for a password
     # Files, not pipes: something it leaves running in the background would keep a pipe open.
+    # Always its own session with stdin closed, as in src/process.rs, so a timeout stops its whole process group
+    # even when the silicon runs in a terminal.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        p = subprocess.Popen(cmd, stdout=out, stderr=err, start_new_session=own, **more)
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True, **more)
 
         def stop(sig):
             try:
-                os.killpg(p.pid, sig) if own else p.send_signal(sig)
+                os.killpg(p.pid, sig)
             except OSError:                                 # it ended by itself just now
                 pass
         note = ""
