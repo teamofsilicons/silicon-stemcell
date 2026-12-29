@@ -348,7 +348,7 @@ impl Inbox {
     }
 
     /// One file per pending batch.
-    fn queue_directory(&self) -> PathBuf {
+    pub(crate) fn queue_directory(&self) -> PathBuf {
         self.directory.join("pending")
     }
 

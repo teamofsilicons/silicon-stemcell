@@ -177,7 +177,54 @@ impl SendReceipt {
     }
 }
 
+/// Something happened: threads that wait for work sleep until then instead of looking again
+/// and again. Every wait also has an end, so a beat that is forgotten somewhere only delays.
+#[derive(Default)]
+pub(crate) struct Pulse {
+    beats: Mutex<u64>,
+    changed: Condvar,
+}
+
+impl Pulse {
+    pub(crate) fn beat(&self) {
+        *self.beats.lock().recover() += 1;
+        self.changed.notify_all();
+    }
+
+    /// How many beats there were: what [`Pulse::wait`] takes. Read it before looking for work,
+    /// so that a beat in between is not missed.
+    pub(crate) fn count(&self) -> u64 {
+        *self.beats.lock().recover()
+    }
+
+    /// Until a beat after `seen`, or `limit`.
+    pub(crate) fn wait(&self, seen: u64, limit: Duration) {
+        let beats = self.beats.lock().recover();
+        drop(
+            self.changed
+                .wait_timeout_while(beats, limit, |beats| *beats == seen)
+                .recover(),
+        );
+    }
+}
+
+/// No wait for a [`Pulse`] is longer than this.
+pub(crate) const LONGEST_NAP: Duration = Duration::from_secs(60);
+/// Before work starts, the internet has been checked at most this long ago.
+const FRESH: Duration = Duration::from_secs(3);
+
 pub struct Runtime {
+    /// Stopping, internet and wake changes, a new connection.
+    pub(crate) state: Arc<Pulse>,
+    /// Ting batches to handle, and connections that ended.
+    pub(crate) work: Arc<Pulse>,
+    /// The interpreter's listener, to be woken when it stops.
+    pub(crate) listener: Mutex<Weak<tiny_http::Server>>,
+    /// When the internet was last checked. None while no monitor runs.
+    checked: Mutex<Option<Instant>>,
+    /// Work is about to start and wants a fresh check.
+    asked: AtomicBool,
+    look: Arc<Pulse>,
     pub silicons: RwLock<BTreeMap<String, Arc<Connected>>>,
     callers: RwLock<HashMap<String, Caller>>,
     pub url: String,
@@ -500,6 +547,12 @@ impl Connected {
 impl Runtime {
     pub fn new(url: String) -> Arc<Self> {
         Arc::new(Self {
+            state: Arc::default(),
+            work: Arc::default(),
+            listener: Mutex::new(Weak::new()),
+            checked: Mutex::new(None),
+            asked: AtomicBool::new(false),
+            look: Arc::default(),
             silicons: RwLock::new(BTreeMap::new()),
             callers: RwLock::new(HashMap::new()),
             url,
@@ -511,6 +564,17 @@ impl Runtime {
         })
     }
 
+    /// Refuse new work and wake everything that waits, so that it ends.
+    pub(crate) fn begin_stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        self.state.beat();
+        self.work.beat();
+        self.look.beat();
+        if let Some(server) = self.listener.lock().recover().upgrade() {
+            server.unblock();
+        }
+    }
+
     pub(crate) fn available(&self) -> bool {
         self.available.load(Ordering::SeqCst)
     }
@@ -518,24 +582,31 @@ impl Runtime {
     pub(crate) fn start_availability(self: &Arc<Self>) -> Result<()> {
         let mut monitor = crate::availability::Monitor::new()?;
         self.available.store(false, Ordering::SeqCst);
-        let weak = Arc::downgrade(self);
+        *self.checked.lock().recover() = Some(Instant::now());
+        let (weak, look) = (Arc::downgrade(self), self.look.clone());
         thread::Builder::new()
             .name("internet and wake".into())
             .spawn(move || loop {
+                let seen = look.count();
                 let Some(runtime) = weak.upgrade() else { break };
                 if runtime.stopping.load(Ordering::SeqCst) {
                     break;
                 }
-                match monitor.poll() {
+                let asked = runtime.asked.swap(false, Ordering::SeqCst);
+                let working = asked || runtime.working();
+                match monitor.poll(working) {
                     Ok(Some(change)) => runtime.availability_changed(change),
                     Ok(None) => {}
                     Err(error) => {
                         crate::stderr_line(&format!("internet and wake monitor: {error}"))
                     }
                 }
+                if working {
+                    *runtime.checked.lock().recover() = Some(Instant::now());
+                }
                 runtime.sync_availability();
                 drop(runtime);
-                thread::sleep(Duration::from_secs(1));
+                look.wait(seen, Duration::from_secs(1));
             })
             .context("starting the internet and wake monitor")?;
         Ok(())
@@ -552,6 +623,8 @@ impl Runtime {
             *self.recovery_message.lock().recover() = message;
         }
         self.available.store(!change.paused, Ordering::SeqCst);
+        self.state.beat();
+        self.work.beat();
         crate::stderr_line(if change.paused {
             match (change.internet, change.system) {
                 (true, true) => "internet unavailable after system wake; pausing until both are stable for 15 seconds",
@@ -618,13 +691,34 @@ impl Runtime {
         }
     }
 
+    /// Whether an ISI has work that is not finished.
+    fn working(&self) -> bool {
+        self.silicons.read().recover().values().any(|connected| {
+            connected
+                .workers
+                .lock()
+                .recover()
+                .values()
+                .any(|worker| !worker.state.lock().recover().pending.is_empty())
+        })
+    }
+
+    /// Before work starts: the internet is there now, not up to a minute ago.
     fn wait_available(&self, connected: &Connected) -> Result<()> {
         loop {
             self.delivery_ready(connected)?;
-            if self.available() {
+            let fresh = self
+                .checked
+                .lock()
+                .recover()
+                .is_none_or(|at| at.elapsed() < FRESH);
+            if self.available() && fresh {
                 return Ok(());
             }
-            thread::sleep(Duration::from_millis(100));
+            if !fresh && !self.asked.swap(true, Ordering::SeqCst) {
+                self.look.beat();
+            }
+            thread::sleep(Duration::from_millis(if fresh { 100 } else { 20 }));
         }
     }
 
@@ -746,6 +840,7 @@ impl Runtime {
         // The last word on the heartbeat schedule, while this connection still owns the file.
         connected.write_beats(true);
         connected.enabled.store(false, Ordering::SeqCst);
+        self.work.beat();
         let workers: Vec<_> = connected
             .workers
             .lock()
@@ -971,6 +1066,9 @@ impl Runtime {
     pub fn start_inbox(self: &Arc<Self>, connected: &Arc<Connected>) {
         let runtime = Arc::downgrade(self);
         let weak = Arc::downgrade(connected);
+        let work = self.work.clone();
+        // A new connection: the scheduler has its heartbeats to look at.
+        self.state.beat();
         let started = thread::Builder::new()
             .name(format!(
                 "ting inbox {}",
@@ -979,8 +1077,11 @@ impl Runtime {
             .spawn(move || {
                 // The batch at the head of the inbox and how many times it has been tried.
                 let mut head: Option<(String, u32)> = None;
+                // What arrived before this thread started counts as new.
+                let mut seen = u64::MAX;
                 loop {
-                    thread::sleep(Duration::from_millis(200));
+                    work.wait(seen, LONGEST_NAP);
+                    seen = work.count();
                     let (Some(runtime), Some(connected)) = (runtime.upgrade(), weak.upgrade())
                     else {
                         break;
@@ -1006,6 +1107,8 @@ impl Runtime {
                         if let Some(run) = completed {
                             connected.outbox.complete(&run)?;
                             head = None;
+                            // The next batch, here or in a connection that replaced this one.
+                            work.beat();
                         }
                         Ok(())
                     }))
@@ -1019,6 +1122,7 @@ impl Runtime {
                         connected.recovered("ting inbox");
                         continue;
                     };
+                    work.beat();
                     let message = format!("{}\nVia: pending Ting flow", failure::report(&error));
                     if flow::interrupted(&error) {
                         // The flow logged the refused send as an error where it happened;
@@ -1662,13 +1766,18 @@ impl Runtime {
 
     pub fn start_scheduler(self: &Arc<Self>) {
         let runtime = Arc::downgrade(self);
+        let state = self.state.clone();
         let started = thread::Builder::new()
             .name("heartbeat scheduler".into())
             .spawn(move || {
                 let mut scheduler = Scheduler::default();
                 let mut said: Option<(String, Instant)> = None;
+                let mut seen = u64::MAX;
+                let mut nap = Duration::ZERO;
                 loop {
-                    thread::sleep(Duration::from_millis(250));
+                    state.wait(seen, nap);
+                    seen = state.count();
+                    nap = Duration::from_secs(1);
                     let Some(runtime) = runtime.upgrade() else {
                         break;
                     };
@@ -1676,8 +1785,11 @@ impl Runtime {
                         break;
                     };
                     // One bad tick must not end every heartbeat for the life of the process.
-                    if let Err(panic) = catch_unwind(AssertUnwindSafe(|| scheduler.tick(&runtime)))
-                    {
+                    let tick = catch_unwind(AssertUnwindSafe(|| {
+                        scheduler.tick(&runtime);
+                        nap = scheduler.nap(&runtime);
+                    }));
+                    if let Err(panic) = tick {
                         let text = format!(
                             "the heartbeat scheduler panicked and continues with its next tick: {}",
                             failure::panic_message(&*panic)
@@ -1759,7 +1871,7 @@ impl Runtime {
     }
 
     pub fn shutdown(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
+        self.begin_stop();
         let connections: Vec<_> = self.silicons.read().recover().values().cloned().collect();
         // Every Silicon's sessions and Ting hook stop together, within one overall budget,
         // so a wedged omnid or a stalled network cannot outlast a service manager's patience.
@@ -1854,7 +1966,7 @@ impl Runtime {
         if self.stopping.load(Ordering::SeqCst) || !self.available() || !self.idle() {
             return false;
         }
-        self.stopping.store(true, Ordering::SeqCst);
+        self.begin_stop();
         true
     }
 }
@@ -4107,6 +4219,39 @@ struct Scheduler {
 }
 
 impl Scheduler {
+    /// How long nothing can become due. A second while heartbeat work runs, the schedule still
+    /// has to be written, or the targets are sessions, which come and go without a word.
+    fn nap(&self, runtime: &Runtime) -> Duration {
+        let soon = Duration::from_secs(1);
+        if !runtime.available() {
+            return LONGEST_NAP;
+        }
+        if self.jobs.values().any(|job| job.strong_count() > 0) {
+            return soon;
+        }
+        let mut nap = LONGEST_NAP;
+        for connected in runtime.silicons.read().recover().values() {
+            let beats = connected.beats.lock().recover();
+            for (name, isi) in &connected.cfg.isi {
+                if isi.heartbeat.is_none() {
+                    continue;
+                }
+                let beat = match isi.primary_send_mode.as_deref() {
+                    Some("session") => None,
+                    _ => beats.get(name),
+                };
+                let due = beat.map_or(soon, |beat| {
+                    (beat.due - Utc::now()).to_std().unwrap_or_default()
+                });
+                nap = nap.min(due.max(Duration::from_millis(50)));
+            }
+            if connected.beats_changed.load(Ordering::SeqCst) {
+                nap = nap.min(soon);
+            }
+        }
+        nap
+    }
+
     fn tick(&mut self, runtime: &Arc<Runtime>) {
         if !runtime.available() {
             return;
