@@ -37,7 +37,7 @@ With Silicon Apps installed on Linux, macOS, or Windows x64, use the catalog:
 silicon-apps install silicon --yes
 ```
 
-For complete setup, the installer below delegates Linux installation to Silicon Apps and uses the complete GitHub bundle on macOS. Windows uses the PowerShell bundle installer. The catalog also supports macOS on x64/ARM64 and Windows x64; the Windows catalog package provisions the same WSL2 runtime on first use. No Rust compiler is required:
+For complete setup, the installer below lets Silicon Apps install Silicon on Linux and macOS, and installs Silicon Apps first where it is missing. Windows uses the PowerShell bundle installer. The catalog also supports macOS on x64/ARM64 and Windows x64; the Windows catalog package provisions the same WSL2 runtime on first use. No Rust compiler is required:
 
 ```sh
 curl -fsSL https://github.com/teamofsilicons/silicon-stemcell/releases/latest/download/install.sh | sh
@@ -1083,7 +1083,7 @@ Expressions that CLI commands such as `silicon compile` evaluate in your termina
 
 Silicon Apps installs updates. Its updater runs in the background, looks for new versions every minute, and replaces the installed package. The running interpreter notices that its program changed and restarts when no work is running.
 
-**Run `silicon update` once on a standalone bundle.** That is what the macOS installer and a custom `SILICON_PREFIX` give you, and Silicon Apps does not know about it. `silicon update` installs the newest version as a Silicon Apps package in `~/.apps` and points the bundle's commands at it: `silicon`, `si`, `silicon-apps`, `omnid`, `silicon-omni`, `omni`, `so` and `caddy`. Links the installer did not create are left alone. From then on updates are automatic. Later, `silicon update` just installs the newest version at once. Running the installer again also works: it updates the package and never goes back to the bundle.
+**Run `silicon update` once on a standalone bundle.** That is what the macOS installer up to 8.1.0 and a custom `SILICON_PREFIX` give you, and Silicon Apps does not know about it. `silicon update` installs the newest version as a Silicon Apps package in `~/.apps` and points the bundle's commands at it: `silicon`, `si`, `silicon-apps`, `omnid`, `silicon-omni`, `omni`, `so` and `caddy`. Links the installer did not create are left alone. From then on updates are automatic. Later, `silicon update` just installs the newest version at once. Running the installer again also works: it installs or updates the package and never goes back to the bundle.
 
 **The updater runs whenever Silicon runs.** A restart of the computer stops it, so every start of the interpreter, and of a `.silicon` file, starts it again if needed. That happens in the background and never delays the start. It also puts Silicon Apps on its own list of installed apps, so that Silicon Apps is updated too. If it fails twice, for example without internet, one line in the log says why, and Silicon keeps trying.
 

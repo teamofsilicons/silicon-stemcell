@@ -114,18 +114,39 @@ in_turn() {
     return "$turn_status"
 }
 
-# Linux store releases receive their updates from Silicon Apps. Source builds and
-# custom prefixes retain the standalone bundle path below.
-if [ "$system" = Linux ] && [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "${SILICON_PREFIX+x}" ]; then
+# Make new shells find the commands in the folder $1, and say what to run in this one.
+find_commands() {
+    quoted_bin=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+    path_line="export PATH='$quoted_bin':\"\$PATH\""
+    if [ "$manage_path" = true ]; then
+        user_shell=${SHELL:-}
+        case "${user_shell##*/}" in
+            zsh) profile="$HOME/.zshrc" ;;
+            bash) profile="$HOME/.bashrc" ;;
+            *) profile="$HOME/.profile" ;;
+        esac
+        if ! grep -Fq "$path_line" "$profile" 2>/dev/null; then
+            if printf '\n# Silicon CLI\n%s\n' "$path_line" >> "$profile"; then
+                say "added Silicon to $profile; new shells will find the commands"
+            else
+                say "could not update $profile (the shell's error is above); use the PATH command below"
+            fi
+        fi
+    fi
+    case ":$PATH:" in
+        *":$1:"*) ;;
+        *) printf 'For this terminal, run: %s\n' "$path_line" ;;
+    esac
+}
+
+# Silicon Apps installs Silicon and keeps it up to date. Source builds and custom
+# prefixes retain the standalone bundle path below, which it does not know about.
+if [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "${SILICON_PREFIX+x}" ]; then
     apps_home=${SILICON_HOME:-$HOME}
     [ -d "$apps_home" ] || fail "Silicon Apps home does not exist: $apps_home"
     apps=${SILICON_APPS:-}
-    if [ -z "$apps" ]; then
-        if [ -x "$apps_home/.apps/bin/silicon-apps" ]; then
-            apps="$apps_home/.apps/bin/silicon-apps"
-        else
-            apps=$(command -v silicon-apps || true)
-        fi
+    if [ -z "$apps" ] && [ -x "$apps_home/.apps/bin/silicon-apps" ]; then
+        apps="$apps_home/.apps/bin/silicon-apps"
     fi
     if [ -z "$apps" ]; then
         bootstrap=$(mktemp -d "${TMPDIR:-/tmp}/silicon-apps.XXXXXXXX") || fail 'could not create bootstrap directory'
@@ -133,12 +154,15 @@ if [ "$system" = Linux ] && [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "$
         curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
             --connect-timeout 30 --max-time 120 "$apps_backend/install.sh" \
             -o "$bootstrap/install-apps.sh" || fail 'could not download Silicon Apps installer'
-        in_turn sh "$bootstrap/install-apps.sh" --home "$apps_home" || fail 'could not install Silicon Apps'
+        set -- "$bootstrap/install-apps.sh" --home "$apps_home"
+        if [ "$system" = Darwin ] || [ "$manage_path" != true ]; then set -- "$@" --no-path; fi
+        if [ "${SILICON_NO_SERVICE:-0}" = 1 ] || [ "${SILICON_APPS_NO_DAEMON:-0}" = 1 ]; then set -- "$@" --no-startup; fi
+        in_turn sh "$@" || fail 'could not install Silicon Apps'
         apps="$apps_home/.apps/bin/silicon-apps"
         rm -rf "$bootstrap"
         trap - 0 HUP INT TERM
     fi
-    # One found elsewhere, such as an old bundle's, is not updated with the apps in this home.
+    # A custom SILICON_APPS binary may live outside this home.
     [ -x "$apps_home/.apps/bin/silicon-apps" ] ||
         in_turn "$apps" --home "$apps_home" install silicon-apps --yes || fail 'could not install Silicon Apps'
     reference=silicon
@@ -149,7 +173,12 @@ if [ "$system" = Linux ] && [ -z "$source_dir" ] && [ -z "$git_rev" ] && [ -z "$
         prefix=$(CDPATH= cd -- "$prefix" && pwd -P)
         link_package "$(CDPATH= cd -- "$apps_home" && pwd -P)"
     fi
-    say "Installed. Add $apps_home/.apps/bin to PATH, then run silicon --help."
+    if [ "$system" = Darwin ]; then
+        say 'Installed. Run silicon --help to start.'
+        find_commands "$apps_home/.apps/bin"
+    else
+        say "Installed. Add $apps_home/.apps/bin to PATH, then run silicon --help."
+    fi
     exit 0
 fi
 
@@ -655,24 +684,4 @@ $report"
 }
 prune_releases
 say "installed $version runtime in $prefix/bin"
-quoted_bin=$(printf '%s' "$prefix/bin" | sed "s/'/'\\\\''/g")
-path_line="export PATH='$quoted_bin':\"\$PATH\""
-if [ "$manage_path" = true ]; then
-    user_shell=${SHELL:-}
-    case "${user_shell##*/}" in
-        zsh) profile="$HOME/.zshrc" ;;
-        bash) profile="$HOME/.bashrc" ;;
-        *) profile="$HOME/.profile" ;;
-    esac
-    if ! grep -Fqx "$path_line" "$profile" 2>/dev/null; then
-        if printf '\n# Silicon CLI\n%s\n' "$path_line" >> "$profile"; then
-            say "added Silicon to $profile; new shells will find the commands"
-        else
-            say "could not update $profile (the shell's error is above); use the PATH command below"
-        fi
-    fi
-fi
-case ":$PATH:" in
-    *":$prefix/bin:"*) ;;
-    *) printf 'For this terminal, run: %s\n' "$path_line" ;;
-esac
+find_commands "$prefix/bin"
