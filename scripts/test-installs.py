@@ -347,9 +347,20 @@ def update_from_before_apps(version):
     c.old(version)
     c.record('before')
     done = c.silicon('update')
+    # It asks GitHub without signing in, and GitHub's own Macs share a few addresses that are often over that limit.
+    for _ in range(3):
+        if 'API rate limit exceeded' not in done.stdout:
+            break
+        time.sleep(120)
+        done = c.silicon('update')
     c.record('silicon update', done.returncode)
-    check(done.returncode == 0 and c.version() != version, 'silicon update installs the latest bundle')
-    c.record('silicon update again', c.silicon('update').returncode)
+    if 'API rate limit exceeded' in done.stdout:
+        # Only published versions take part here, and the same program runs on the other system.
+        print('NOT TESTED  silicon update installs the latest bundle: GitHub takes no more requests from this address', flush=True)
+        c.record('not tested: GitHub takes no more requests from this address')
+    else:
+        check(done.returncode == 0 and c.version() != version, 'silicon update installs the latest bundle')
+        c.record('silicon update again', c.silicon('update').returncode)
     c.end()
 
     c = Computer(f'{version}, {NEW} on GitHub')
