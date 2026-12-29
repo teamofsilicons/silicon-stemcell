@@ -4,6 +4,8 @@ use std::io;
 use std::time::{Duration, SystemTime};
 
 const STABLE: Duration = Duration::from_secs(15);
+/// How often the internet is checked while nothing works and nothing settles.
+const IDLE_CHECK: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const SLEEP_SLOP: Duration = Duration::from_millis(250);
 const WSL_POLL_GAP: Duration = Duration::from_secs(10);
@@ -77,26 +79,42 @@ impl State {
     }
 }
 
-/// Poll approximately once a second from the interpreter's monitor thread.
+/// Poll approximately once a second from the interpreter's monitor thread. That notices a
+/// wake; a request to the internet is made only when one is due.
 pub(crate) struct Monitor {
     state: State,
     clocks: Clocks,
-    agent: ureq::Agent,
+    reachable: Box<dyn FnMut() -> bool + Send>,
+    /// When the internet was last checked, in awake time.
+    checked: Option<Duration>,
     initial: bool,
     wsl: bool,
 }
 
 impl Monitor {
     pub fn new() -> io::Result<Self> {
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .timeout_global(Some(PROBE_TIMEOUT))
+            .build()
+            .new_agent();
+        Self::with(move || {
+            PROBES.iter().any(|url| {
+                agent
+                    .get(*url)
+                    .call()
+                    .is_ok_and(|response| response.status().as_u16() == 204)
+            })
+        })
+    }
+
+    fn with(reachable: impl FnMut() -> bool + Send + 'static) -> io::Result<Self> {
         Ok(Self {
             state: State::new(),
             clocks: Clocks::read()?,
-            agent: ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .max_redirects(0)
-                .timeout_global(Some(PROBE_TIMEOUT))
-                .build()
-                .new_agent(),
+            reachable: Box::new(reachable),
+            checked: None,
             initial: true,
             wsl: cfg!(target_os = "linux")
                 && std::fs::read_to_string("/proc/sys/kernel/osrelease")
@@ -104,7 +122,9 @@ impl Monitor {
         })
     }
 
-    pub fn poll(&mut self) -> io::Result<Option<Change>> {
+    /// `working`: an ISI works, or work is about to start. The internet is then checked now,
+    /// as it is while paused; otherwise once a minute.
+    pub fn poll(&mut self, working: bool) -> io::Result<Option<Change>> {
         if self.initial {
             self.initial = false;
             return Ok(Some(self.state.change));
@@ -113,17 +133,24 @@ impl Monitor {
         if let Some(change) = self.check_wake()? {
             return Ok(Some(change));
         }
-        let reachable = PROBES.iter().any(|url| {
-            self.agent
-                .get(*url)
-                .call()
-                .is_ok_and(|response| response.status().as_u16() == 204)
-        });
+        if !self.due(working) {
+            return Ok(None);
+        }
+        let reachable = (self.reachable)();
         // Sleep may have happened while a request was in flight; discard its result.
         if let Some(change) = self.check_wake()? {
             return Ok(Some(change));
         }
+        self.checked = Some(self.clocks.awake);
         Ok(self.state.sample(self.clocks.awake, reachable))
+    }
+
+    fn due(&self, working: bool) -> bool {
+        working
+            || self.state.change.paused
+            || self
+                .checked
+                .is_none_or(|at| self.clocks.awake.saturating_sub(at) >= IDLE_CHECK)
     }
 
     fn check_wake(&mut self) -> io::Result<Option<Change>> {
@@ -259,6 +286,56 @@ mod tests {
                 system: true,
             })
         );
+    }
+
+    #[test]
+    fn the_internet_is_checked_every_time_only_while_something_works_or_settles() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let (online, asked) = (
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let (answer, count) = (online.clone(), asked.clone());
+        let mut monitor = Monitor::with(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            answer.load(Ordering::SeqCst)
+        })
+        .unwrap();
+        monitor.wsl = false;
+        let checks = || asked.swap(0, Ordering::SeqCst);
+        assert!(monitor.poll(false).unwrap().unwrap().paused);
+        monitor.poll(false).unwrap();
+        monitor.poll(false).unwrap();
+        assert_eq!(checks(), 2, "settling at the start");
+        // Fifteen good seconds later work is enabled, and it goes quiet.
+        monitor.state.online_since = Some(monitor.clocks.awake.saturating_sub(STABLE));
+        assert!(!monitor.poll(false).unwrap().unwrap().paused);
+        checks();
+        for _ in 0..5 {
+            assert_eq!(monitor.poll(false).unwrap(), None);
+        }
+        assert_eq!(checks(), 0, "idle");
+        // An outage while idle is found when work is about to start.
+        online.store(false, Ordering::SeqCst);
+        assert!(monitor.poll(true).unwrap().unwrap().paused);
+        monitor.poll(false).unwrap();
+        assert_eq!(checks(), 2, "work starts, then the outage is watched");
+        online.store(true, Ordering::SeqCst);
+        monitor.poll(false).unwrap();
+        monitor.state.online_since = Some(monitor.clocks.awake.saturating_sub(STABLE));
+        assert!(!monitor.poll(false).unwrap().unwrap().paused);
+        checks();
+        // A minute without a check.
+        monitor.checked = Some(monitor.clocks.awake.saturating_sub(IDLE_CHECK));
+        monitor.poll(false).unwrap();
+        assert_eq!(checks(), 1, "once a minute");
+        // A wake needs no request to be noticed, and is followed by checks.
+        monitor.clocks.elapsed = monitor.clocks.elapsed.saturating_sub(seconds(5));
+        assert!(monitor.poll(false).unwrap().unwrap().system);
+        assert_eq!(checks(), 0);
+        monitor.poll(false).unwrap();
+        assert_eq!(checks(), 1);
     }
 
     #[test]

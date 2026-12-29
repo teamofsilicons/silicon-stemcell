@@ -74,7 +74,8 @@ the session, <code>reply.input</code> is the message that started the run, and <
 made.</p>
 
 <h2>Clock schedules</h2>
-<p>A heartbeat only wakes one isi. A schedule runs code, so it can do anything a handler can.</p>
+<p>A heartbeat only wakes one isi. A schedule runs code, so it can do anything a handler can. When a long handler is
+still running at that time, the schedule runs after it, if that is at most 5 minutes late.</p>
 <pre data-lang="silicon"><code>on every 10m:
     send(isi.watcher, "Check the deploy queue.", session="deploys")
 
@@ -93,6 +94,21 @@ on isi.writer.failed:
     send(isi.helper, f"The writer stopped in {event.session}: {event.error}. Tell the person.")
 </code></pre>
 <p>With no <code>on failed:</code> handler, failures are only logged.</p>
+
+<h2>After a crash</h2>
+<p>Incoming tings and messages waiting behind a busy isi are saved to disk before they run and removed once their turn
+ends. If the silicon stops unexpectedly, it checks omni on restart, lets any turn still running in omni finish first,
+and delivers the waiting messages in order. A turn that was cut off mid-flight without finishing in omni is dropped and
+logged by default; set <code>retry_interrupted = True</code> (or <code>SILICON_RETRY_INTERRUPTED=1</code>) to hand it
+over again with a note to check what was already done. Damaged state files are kept aside as
+<code>*.damaged-&lt;time&gt;</code> and reported rather than silently overwritten.</p>
+
+<h2 id="time-limits">Time limits</h2>
+<p>A silicon handles one event at a time, so a command that never ends would stop everything. A <code>! command</code> or
+an app call is stopped after 5 minutes, together with everything it started, and counts as failed. <code>setup</code> gets
+30 minutes. The environment variables <code>SILICON_EXPRESSION_TIMEOUT_SECS</code> and
+<code>SILICON_SETUP_TIMEOUT_SECS</code> change that. For longer work, start it in the background:
+<code>! ./report.sh &gt; report.log 2&gt;&amp;1 &amp;</code>. A function from a <code>.py</code> file has no limit.</p>
 
 <h2>The silicon itself</h2>
 <table>

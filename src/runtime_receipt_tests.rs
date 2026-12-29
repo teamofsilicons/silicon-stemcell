@@ -17,6 +17,12 @@ impl Fixture {
         cfg.home = std::env::temp_dir().join(format!("silicon-receipts-{}", Uuid::new_v4()));
         cfg.generation = Uuid::new_v4();
         state::private_dir(&cfg.home).unwrap();
+        cfg.path = cfg.home.join("silicon.yaml");
+        fs::write(
+            &cfg.path,
+            "silicon:\n  id: receipt-tests\nisi: {}\naccess: {}\nflow: []\n",
+        )
+        .unwrap();
         let connected = Arc::new(Connected {
             ting: crate::ting::Inbox::new(&cfg).unwrap(),
             outbox: crate::outbox::Outbox::new(&cfg).unwrap(),
@@ -303,6 +309,115 @@ fn unavailable_runtime_holds_work_and_update_restart_but_allows_shutdown() {
         .unwrap()
         .is_err());
     waiting.join().unwrap();
+}
+
+#[test]
+fn an_idle_inbox_handles_a_batch_at_once_and_ends_with_its_connection() {
+    let fixture = Fixture::new();
+    fixture.runtime.start_inbox(&fixture.connected);
+    let soon = |what: &str, ready: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        while !ready() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{what}: {:?}",
+                fixture.connected.reported.lock().unwrap()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let queue = fixture.connected.ting.queue_directory();
+    let waiting = || {
+        fs::read_dir(&queue).map_or(0, |files| {
+            files
+                .flatten()
+                .filter(|file| file.path().extension().is_some_and(|kind| kind == "json"))
+                .count()
+        })
+    };
+    // More than one at a time, and again after it went to sleep.
+    for round in 0..2 {
+        for n in 0..3 {
+            let batch = json!({"event": format!("{round}-{n}")});
+            fixture.connected.ting.accept(batch).unwrap();
+        }
+        assert!(round == 0 || waiting() > 0);
+        fixture.runtime.work.beat();
+        soon("the batches wait", &|| waiting() == 0);
+        thread::sleep(Duration::from_millis(100));
+    }
+    let threads = Arc::strong_count(&fixture.runtime.work);
+    fixture.connected.enabled.store(false, Ordering::SeqCst);
+    fixture.runtime.work.beat();
+    soon("the inbox goes on", &|| {
+        Arc::strong_count(&fixture.runtime.work) < threads
+    });
+}
+
+#[test]
+fn work_starts_only_after_a_fresh_internet_check() {
+    let fixture = Fixture::new();
+    let old = Instant::now().checked_sub(FRESH);
+    *fixture.runtime.checked.lock().unwrap() = Some(old.expect("a machine up for seconds"));
+    let looks = fixture.runtime.look.count();
+    let (runtime, connected) = (fixture.runtime.clone(), fixture.connected.clone());
+    let (done, result) = mpsc::channel();
+    let waiting = thread::spawn(move || done.send(runtime.wait_available(&connected)).unwrap());
+    assert!(result.recv_timeout(Duration::from_millis(60)).is_err());
+    assert!(fixture.runtime.asked.load(Ordering::SeqCst));
+    assert_eq!(fixture.runtime.look.count(), looks + 1);
+    // What the monitor does after its check.
+    *fixture.runtime.checked.lock().unwrap() = Some(Instant::now());
+    result
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap()
+        .unwrap();
+    waiting.join().unwrap();
+}
+
+#[test]
+fn the_scheduler_sleeps_until_the_next_heartbeat() {
+    let mut cfg = Config::clone(&Fixture::new().connected.cfg);
+    cfg.isi = serde_json::from_value(json!({
+        "udd": {"heartbeat": {"next": "10m", "message": "x"}}, "quiet": {}
+    }))
+    .unwrap();
+    let fixture = Fixture::new();
+    let connected = Arc::new(Connected {
+        ting: crate::ting::Inbox::new(&fixture.connected.cfg).unwrap(),
+        outbox: crate::outbox::Outbox::new(&fixture.connected.cfg).unwrap(),
+        app_settings: RwLock::new(cfg.clone()),
+        generation: cfg.generation,
+        cfg,
+        pending_outgoing: Mutex::new(HashMap::new()),
+        workers: Mutex::new(BTreeMap::new()),
+        enabled: AtomicBool::new(true),
+        beats: Mutex::new(BTreeMap::new()),
+        beats_changed: AtomicBool::new(false),
+        beats_file: Mutex::new(None),
+        reported: Mutex::new(HashMap::new()),
+    });
+    let scheduler = Scheduler::default();
+    assert_eq!(scheduler.nap(&fixture.runtime), LONGEST_NAP);
+    let silicons = &fixture.runtime.silicons;
+    silicons
+        .write()
+        .unwrap()
+        .insert("s".into(), connected.clone());
+    assert_eq!(scheduler.nap(&fixture.runtime), Duration::from_secs(1));
+    let beat = |seconds| Beat {
+        due: Utc::now() + chrono::Duration::seconds(seconds),
+        every_seconds: 600.0,
+        next: "10m".into(),
+    };
+    let due = |seconds| {
+        let beats = &connected.beats;
+        beats.lock().unwrap().insert("udd".into(), beat(seconds));
+        scheduler.nap(&fixture.runtime)
+    };
+    assert_eq!(due(300), LONGEST_NAP);
+    assert!((Duration::from_secs(18)..=Duration::from_secs(20)).contains(&due(20)));
+    assert_eq!(due(-5), Duration::from_millis(50));
 }
 
 #[test]

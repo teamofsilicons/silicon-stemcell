@@ -119,6 +119,7 @@ def cmd_test(a):
                  log=lambda line: print(line))
     if show_issues([i for i in rt.check() if i[0] == "error" and "dna file" not in i[3]]):
         return 1
+    rt.journal = False                                      # with --state it may be the folder of a running silicon
     rt.app_fakes = {app: (lambda action, *x, **k: {"ok": True}) for app in rt.all_apps()}
     rt.feed([parse_ting(t) for t in a.ting])
     rt.drain()
@@ -150,7 +151,8 @@ def serve(rt, port):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Nobody stops the server before the process ends, so it need not look twice a second whether somebody did.
+    threading.Thread(target=server.serve_forever, args=(3600,), daemon=True).start()
     return server.server_address[1]
 
 
@@ -301,7 +303,12 @@ def run(rt, a, stamp):
     if handed is not None:
         return handed
     os.makedirs(rt.state_dir, exist_ok=True)
-    lock = open(os.path.join(rt.state_dir, "run.lock"), "a+")   # held until this process ends: one copy per silicon
+    lock_path = os.path.join(rt.state_dir, "run.lock")
+    try:
+        prev_mtime_ns = os.stat(lock_path).st_mtime_ns
+    except OSError:
+        prev_mtime_ns = None
+    lock = open(lock_path, "a+")   # held until this process ends: one copy per silicon
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -311,10 +318,22 @@ def run(rt, a, stamp):
         lock.close()
         return 1
     lock.seek(0)
+    prev_text = lock.read().strip()
+    rt.prev_pid = int(prev_text) if prev_text.isdigit() else None
+    rt.prev_lock_mtime_ns = prev_mtime_ns
+    lock.seek(0)
     lock.truncate()
     lock.write(str(os.getpid()))
     lock.flush()
+    os.fsync(lock.fileno())
+    rt.lock_mtime_ns = os.fstat(lock.fileno()).st_mtime_ns
     rt.lock = lock
+    rt.open_journal()
+    # Our DM cursor counts only if the run right before this one wrote it: 8.1.0 in between read on without it.
+    cur = rt._read("dm-cursor.json")
+    if cur and rt.prev_pid is not None and cur.get("pid") == rt.prev_pid and cur.get("lock_mtime_ns") == rt.prev_lock_mtime_ns:
+        cur["pid"], cur["lock_mtime_ns"] = os.getpid(), rt.lock_mtime_ns
+        rt._write("dm-cursor.json", cur)
     port = serve(rt, a.port)
     tell = os.path.join(rt.state_dir, "tell")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -325,18 +344,22 @@ def run(rt, a, stamp):
     if not a.fake:
         threading.Thread(target=svc.keep_updater, args=(rt.log,), daemon=True).start()   # never delays the start
     rt.start()
+    rt.recover()
     print(summary(rt, port), flush=True)
     if a.tings:
         with open(a.tings) as f:
             rt.feed(json.load(f))
     if a.once:
         rt.drain(timeout=a.wait)
+        rt.close_journal()
         return 0
     try:
         rt.run_forever()
     except KeyboardInterrupt:
         rt.q.put(("stop",))
         rt.run_forever()
+    finally:
+        rt.close_journal()
     return 0
 
 

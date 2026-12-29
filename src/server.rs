@@ -1287,7 +1287,7 @@ fn listen(stop: Arc<Stop>, dir: PathBuf) -> Result<Listener> {
                     "received {name}; stopping the interpreter (SIGINT or SIGTERM while it stops exits at once)"
                 ));
                 if let Some(runtime) = stop.runtime.get() {
-                    runtime.stopping.store(true, Ordering::SeqCst);
+                    runtime.begin_stop();
                 }
             }
         })
@@ -1606,7 +1606,7 @@ fn serve_locked(
     runtime.start_availability()?;
     let _ = stop.runtime.set(runtime.clone());
     if stop.signalled.load(Ordering::SeqCst) {
-        runtime.stopping.store(true, Ordering::SeqCst);
+        runtime.begin_stop();
     }
     let saved = load_registry(dir)?;
     let daemon = Daemon {
@@ -1725,9 +1725,11 @@ enum Exit {
 /// The accept loop. An accept failure (EMFILE, ECONNABORTED …) ends tiny_http's accept thread
 /// for good, so the listener is bound again on the same port rather than taking the
 /// interpreter down with it.
-fn accept(app: &Arc<App>, mut server: Server) -> Exit {
+fn accept(app: &Arc<App>, server: Server) -> Exit {
     let port = app.daemon.port;
-    let mut retired: Vec<(Server, Instant)> = Vec::new();
+    let mut server = Arc::new(server);
+    *app.runtime.listener.lock().recover() = Arc::downgrade(&server);
+    let mut retired: Vec<(Arc<Server>, Instant)> = Vec::new();
     loop {
         if app.runtime.stopping.load(Ordering::SeqCst) {
             return Exit::Stopped;
@@ -1748,7 +1750,14 @@ fn accept(app: &Arc<App>, mut server: Server) -> Exit {
             |old| old.try_recv().ok().flatten(),
             |request| dispatch(app, request),
         );
-        match server.recv_timeout(Duration::from_millis(200)) {
+        // A stop wakes this. A restart starts at the first idle moment, and a retired listener
+        // can't wake it, so those are looked at often.
+        let wait = if retired.is_empty() && !app.restart.requested.load(Ordering::SeqCst) {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_millis(200)
+        };
+        match server.recv_timeout(wait) {
             Ok(Some(request)) => dispatch(app, request),
             Ok(None) => {}
             Err(error) => {
@@ -1765,6 +1774,8 @@ fn accept(app: &Arc<App>, mut server: Server) -> Exit {
                 match rebind(port, REBIND_LIMIT, pause, stopping) {
                     Ok(Some(fresh)) => {
                         crate::stderr_line(&format!("listening on {url} again"));
+                        let fresh = Arc::new(fresh);
+                        *app.runtime.listener.lock().recover() = Arc::downgrade(&fresh);
                         retired.push((std::mem::replace(&mut server, fresh), Instant::now()));
                     }
                     Ok(None) => return Exit::Stopped,
@@ -1904,7 +1915,7 @@ fn dispatch(app: &Arc<App>, request: Request) {
 /// removes; then every Silicon, Caddy and daemon.json. Cleanup failures are reported, never
 /// raised: an update restart must still happen after them.
 fn close(app: &App) {
-    app.runtime.stopping.store(true, Ordering::SeqCst);
+    app.runtime.begin_stop();
     // A Ting registration in flight finishes (or is dropped) before the unhook, but only for
     // so long: supervisors allow a stop 90 seconds, and a registration that completes after
     // the unhook only leaves a hook the next start reuses.
@@ -1987,10 +1998,10 @@ fn exec_restart(app: &App, target: Option<PathBuf>) -> anyhow::Error {
 /// Start the background loops: restore, Ting re-registration, and the supervisor (Caddy,
 /// daemon.log, the registry file, update restarts).
 fn start_threads(app: &Arc<App>, owns_log: bool) -> Result<()> {
-    every(app, "restorer", Duration::from_secs(1), |app| {
+    every(app, "restorer", Duration::from_secs(5), |app| {
         restore_next(app, Utc::now(), attempt_restore)
     })?;
-    every(app, "ting", Duration::from_secs(1), |app| {
+    every(app, "ting", Duration::from_secs(5), |app| {
         reassert_next(app, Utc::now(), register_quietly)
     })?;
     let log = app.dir.join("daemon.log");
@@ -2059,15 +2070,12 @@ fn contained<T>(what: &str, step: impl FnOnce() -> Result<T>) -> Result<T> {
     })
 }
 
-/// Sleep for `length`, waking early when the interpreter starts stopping.
+/// Sleep for `length`, waking early when the interpreter's state changes: it stops, or the
+/// internet is back.
 fn pause(runtime: &Runtime, length: Duration) {
-    let deadline = Instant::now() + length;
-    while !runtime.stopping.load(Ordering::SeqCst) {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        thread::sleep(left.min(Duration::from_millis(200)));
+    let seen = runtime.state.count();
+    if !runtime.stopping.load(Ordering::SeqCst) {
+        runtime.state.wait(seen, length);
     }
 }
 
@@ -3565,6 +3573,7 @@ fn deliver(app: &App, id: &str, body: Value) -> Result<Value> {
         .ting
         .accept(body)
         .map(|()| {
+            app.runtime.work.beat();
             REFUSED.lock().recover().remove(id);
             Value::Null
         })
@@ -3877,7 +3886,7 @@ fn control(app: &Arc<App>, body: &Value) -> Result<Value> {
         }
         "shutdown" => {
             SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
-            app.runtime.stopping.store(true, Ordering::SeqCst);
+            app.runtime.begin_stop();
             Ok(json!({"stopping":true}))
         }
         _ => bail!("unknown control action {action:?}"),

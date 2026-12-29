@@ -2,6 +2,7 @@
 /windows/launcher/target/
 /.vercel/
 **/__pycache__/
+/interpreter/silicons/*/.silicon/
 .vercel
 .env*
 
