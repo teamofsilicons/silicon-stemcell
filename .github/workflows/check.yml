@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request ends its older run; every push to staging is checked.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   check:
     strategy:
