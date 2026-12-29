@@ -109,7 +109,7 @@ def script(path, text):
 
 def catalog_version():
     system = f'{"macos" if MAC else "linux"}-{TARGET.split("-")[0]}'
-    url = f'{APPS}/apps/silicon/resolve?channel=production&target={system}'
+    url = f'{APPS}/v1/apps/silicon/resolve?channel=production&target={system}'
     return json.loads(subprocess.run(['/usr/bin/curl', '-fsS', url], check=True, capture_output=True).stdout)['release']['version']
 
 
